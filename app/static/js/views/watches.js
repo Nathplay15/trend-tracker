@@ -231,6 +231,7 @@ export async function renderWatchEditor(view, id) {
             <select class="select" id="f-lang" style="max-width:260px" ${dis}>${languageOptions(w.language)}</select></div>
           <p class="hint">${t("Add the bot to your group or channel, then get the chat ID (with @userinfobot for example). The bot itself is set up by an admin.")}</p>
           <p class="hint">${t("From your phone, share a video link with the bot: it joins this watch. In private, this works for the members of the group.")}</p>
+          <p class="hint">${t("You can also ask it questions about the trends, in private. In the group, start with /ask or reply to one of its messages.")}</p>
           <label class="switch"><input type="checkbox" id="f-weekly" ${w.weekly_report ? "checked" : ""} ${dis}><span class="track"></span>${t("Weekly report on Monday, one hour after the run")}</label>
           <div class="field"><label for="f-analyze">${t("Best videos explained by the AI at each run")}</label>
             <select class="select" id="f-analyze" style="max-width:260px" ${dis}>${[0, 1, 3, 5, 10].map(n => `<option value="${n}" ${n === w.auto_analyze ? "selected" : ""}>${n || t("None")}</option>`).join("")}</select></div>

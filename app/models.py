@@ -64,7 +64,10 @@ class AppSettings(Base):
     ai_base_url = Column(String, default="")
     ai_model = Column(String, default="")
     ai_api_key = Column(String, default="")
-    telegram_inbox = Column(Boolean, default=True)  # read the links sent to the bot
+    telegram_inbox = Column(Boolean, default=True)  # read the messages sent to the bot
+    questions_per_day = Column(Integer, default=30)  # answered by the AI on Telegram (0 = none)
+    questions_day = Column(String, default="")  # day of the counter below
+    questions_used = Column(Integer, default=0)
 
 
 class Watch(Base):

@@ -5,6 +5,9 @@ needs something from you.
 
 ## 1.1.2 - 2026-12-30
 
+### New
+- Ask the Telegram bot questions about the trends, the plans or a video: the AI answers from the data of the watch.
+
 ### Fixed
 - The AI model is chosen in a real list, which scrolls on phones. Models that do not write text are hidden, and the
   first name of the alphabet is no longer picked.

@@ -38,7 +38,7 @@ def ready(settings) -> bool:
 
 def may_use(settings, user_id: int | None) -> bool:
     """A ChatGPT plan only serves its owner (OpenAI's terms)."""
-    return settings.ai_provider != "chatgpt" or chatgpt.owner_id() == user_id
+    return settings.ai_provider != "chatgpt" or (user_id is not None and chatgpt.owner_id() == user_id)
 
 
 def check_user(settings, user):

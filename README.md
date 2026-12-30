@@ -16,6 +16,7 @@ them into video ideas for your artists.
   results of your artist's videos, inspired ones against the others.
 - **From your phone**: share a video link with the Telegram bot, it joins the watch.
 - **Why it works**: the AI looks at the first seconds of a video and reads its comments.
+- **Questions on Telegram**: ask the bot about the trends, or for ideas, and the AI answers from your data.
 - **When to post**: best day, time and length per platform, when the difference is clear.
 - **Calendar and weekly report**: shooting and publishing dates, Chinese and Western holidays.
 - **AI of your choice** (optional): Claude, your ChatGPT plan without an API key, Ollama on your own server, OpenAI, Gemini, Mistral,
@@ -98,6 +99,10 @@ its port closed to the Internet.
 - **Links**: send the bot a TikTok, Instagram, YouTube, Douyin, Xiaohongshu or Bilibili link. In a group,
   bots do not see ordinary messages by default: write to the bot in private instead. This works for the
   members of a watch's group (make the bot an admin of the group so that it can check).
+- **Questions**: ask it "What is taking off in China this week?", "3 ideas for this weekend?" or "Why does this work?"
+  with a link. The AI answers from the videos, trends, dates and ideas of the watch, and links the videos it cites. In
+  a group, start with `/ask` or reply to one of the bot's messages. It cannot change anything in the app. 30 questions
+  a day by default (*API keys & sources*). Not available with a ChatGPT plan, which only serves its owner.
 - `/id` gives the ID of a chat, to paste in the watch.
 - Only one program can read a bot. If yours is used elsewhere, turn the option off in *API keys & sources*.
 - Telegram is blocked in mainland China: the team needs a VPN there. Everything else works without it.

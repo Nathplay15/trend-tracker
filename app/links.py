@@ -17,6 +17,11 @@ def find(text: str) -> list[str]:
     return list(dict.fromkeys(u for u in urls if platform_of(u)))
 
 
+def without(text: str) -> str:
+    """The text around the links."""
+    return _URL.sub(" ", text or "").strip()
+
+
 def add(db, watch: Watch, url: str, shared_text: str = "") -> tuple[TrendItem, bool]:
     """Returns the video, and whether it is new in this watch."""
     d = fetch(url.strip(), shared_text)

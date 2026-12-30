@@ -1,22 +1,24 @@
-"""Links sent to the Telegram bot: share a video from the phone, it joins the watch.
+"""Messages sent to the Telegram bot: a video link joins the watch, a question gets an answer from the AI.
 
-Who can add videos: the groups of the watches, and in private the members of those groups
+Who can use it: the groups of the watches, and in private the members of those groups
 (for a channel, only its admins: anyone can subscribe to one).
 """
+import re
 import threading
 from html import escape
 
 import requests
 
-from . import links
+from . import ai, analysis, assistant, links
 from .database import SessionLocal
 from .i18n import tr
-from .models import AppSettings, Watch
+from .models import AppSettings, TrendItem, VideoAnalysis, Watch
 from .redact import redact
-from .telegram_bot import _fmt_num
+from .telegram_bot import BADGES, _fmt_num
 
 API = "https://api.telegram.org"
 MAX_LINKS = 10
+PART = 3000  # Telegram: 4096 characters per message, links included
 _stop = threading.Event()
 
 
@@ -32,6 +34,7 @@ def caller(token: str):
         if not data.get("ok"):
             raise TelegramError(data.get("error_code") or 0, data.get("description") or "")
         return data["result"]
+    call.bot_id = int(token.split(":")[0]) if token.split(":")[0].isdigit() else 0
     return call
 
 
@@ -64,13 +67,19 @@ def handle(db, call, message: dict) -> None:
              reply_parameters={"message_id": message["message_id"], "allow_sending_without_reply": True})
 
     lang = (sender.get("language_code") or "en")[:2]
-    command = text.split("@")[0].split(" ")[0]
-    if command in ("/start", "/id", "/help"):
+    command = re.split(r"[@\s]", text, maxsplit=1)[0]
+    if command in ("/start", "/id", "/help") or re.fullmatch(r"/ask(@\w+)?", text.strip()):
         reply(tr(lang, "Send me the link of a video: I add it to the watch.") + "\n"
-              + tr(lang, "ID of this chat: {id}", id=f"<code>{chat['id']}</code>"))
+              + tr(lang, "ID of this chat: {id}", id=f"<code>{chat['id']}</code>") + "\n"
+              + tr(lang, "You can also ask me a question about the trends. In a group, start with /ask or reply to one of my messages."))
         return
     hidden = [e["url"] for e in (message.get("entities") or message.get("caption_entities") or []) if e.get("url")]
     urls = links.find("\n".join([text, *hidden]))
+    question, quoted = _question(call, message, text, private)
+    s = db.get(AppSettings, 1)
+    if question and not urls and ((s.questions_per_day and ai.ready(s)) or command == "/ask"):
+        _answer(db, call, s, message, question, quoted, lang)
+        return
     if not urls:
         if private:
             reply(tr(lang, "I found no video link. Supported: TikTok, Instagram, YouTube, Douyin, Xiaohongshu, Bilibili."))
@@ -78,13 +87,12 @@ def handle(db, call, message: dict) -> None:
     watches = allowed_watches(db, call, chat, sender.get("id") or 0)
     if not watches:
         if private:
-            reply(tr(lang, "You are not in the Telegram group of a watch yet. To use this chat, put its ID in the watch: {id}",
-                     id=f"<code>{chat['id']}</code>"))
+            reply(_stranger(lang, chat))
         return
     # With several watches, the message can name the right one
     watch = next((w for w in watches if len(watches) > 1 and w.name.lower() in text.lower()), watches[0])
     lang = watch.language or "en"
-    lines = []
+    lines, video = [], None
     for url in urls[:MAX_LINKS]:
         try:
             video, new = links.add(db, watch, url, text if len(urls) == 1 else "")
@@ -96,6 +104,84 @@ def handle(db, call, message: dict) -> None:
             print(f"[telegram] link not added: {redact(e)[:200]}", flush=True)
             lines.append(f"⚠️ {tr(lang, 'This video could not be read. Check the link.')}")
     reply(f"<b>{escape(watch.name)}</b>\n" + "\n".join(lines))
+    # "Why does it work? <link>"
+    asked = links.without(question)
+    if video and len(urls) == 1 and re.search(r"[?？]\s*$", asked) and s.questions_per_day and ai.ready(s):
+        _answer(db, call, s, message, asked, quoted, lang, watch, video)
+
+
+def _stranger(lang: str, chat: dict) -> str:
+    return tr(lang, "You are not in the Telegram group of a watch yet. To use this chat, put its ID in the watch: {id}",
+              id=f"<code>{chat['id']}</code>")
+
+
+def _question(call, message: dict, text: str, private: bool) -> tuple[str, str]:
+    """The question, and the bot's message it replies to. In groups: only /ask and replies to the bot."""
+    replied = message.get("reply_to_message") or {}
+    to_bot = bool((replied.get("from") or {}).get("id")) and replied["from"]["id"] == getattr(call, "bot_id", 0)
+    command = re.match(r"/ask(@\w+)?(\s+|$)", text)
+    if command:
+        text = text[command.end():]
+    elif text.startswith("/") or not (private or to_bot):
+        return "", ""
+    return text.strip(), (replied.get("text") or replied.get("caption") or "") if to_bot or command else ""
+
+
+def _answer(db, call, s: AppSettings, message: dict, question: str, quoted: str, lang: str,
+            watch: Watch | None = None, video: TrendItem | None = None) -> None:
+    chat, user = message["chat"], (message.get("from") or {}).get("id") or 0
+
+    def reply(content: str, first: bool = True):
+        call("sendMessage", chat_id=chat["id"], text=content, parse_mode="HTML", disable_web_page_preview=True,
+             **({"reply_parameters": {"message_id": message["message_id"], "allow_sending_without_reply": True}} if first else {}))
+
+    watches = [watch] if watch else allowed_watches(db, call, chat, user)
+    if not watches:
+        if chat["type"] == "private":
+            reply(_stranger(lang, chat))
+        return
+    talk = assistant.recall((chat["id"], user))
+    if not watch:
+        # Named in the question, or the one of the conversation, or the first one
+        watch = next((w for w in watches if len(watches) > 1 and w.name.lower() in question.lower()), None) \
+            or next((w for w in watches if w.id == talk["watch"]), watches[0])
+    if not ai.ready(s):
+        return reply(tr(lang, "No AI is configured"))
+    if not ai.may_use(s, None):
+        return reply(tr(lang, "A ChatGPT plan only serves its owner, and I cannot check who writes here. Choose another AI in the settings to ask questions."))
+    if not assistant.allowed_today(db, s):
+        return reply(tr(lang, "The limit of questions for today is reached ({n}). It can be changed in the settings.", n=s.questions_per_day or 0))
+    try:
+        call("sendChatAction", chat_id=chat["id"], action="typing")
+        if video and not db.query(VideoAnalysis.id).filter(VideoAnalysis.video_id == video.id).first():
+            analysis.analyse(db, s, video, watch.language or "en")
+        text, cited = assistant.answer(db, s, watch, question, talk["turns"] if talk["watch"] == watch.id else (), quoted, video)
+    except Exception as e:
+        db.rollback()
+        print(f"[telegram] question not answered: {redact(e)[:300]}", flush=True)
+        reason = f"\n{escape(redact(tr(lang, str(e))), quote=False)}" if isinstance(e, ai.AIError) else ""
+        return reply(tr(lang, "I could not answer. Try again later.") + reason)
+    assistant.remember((chat["id"], user), watch.id, question, text)
+    parts = _parts(text)
+    if cited:
+        parts[-1] += "\n\n" + "\n".join(
+            f"[{n}] {BADGES.get(v.platform, '🎵')} · <a href=\"{escape(v.url, quote=True)}\">{escape((v.artist or v.title or '')[:40])}</a>"
+            for n, v in sorted(cited.items())[:12])
+    if len(watches) > 1:
+        parts[0] = f"<b>{escape(watch.name)}</b>\n{parts[0]}"
+    for i, part in enumerate(parts):
+        reply(part, first=i == 0)
+
+
+def _parts(text: str) -> list[str]:
+    """Cut between two lines, so that each message is accepted. The last one keeps room for the links."""
+    parts = [""]
+    for line in text.splitlines():
+        for piece in [line[i:i + 1000] for i in range(0, len(line), 1000)] or [""]:
+            if len(parts[-1]) + len(piece) > PART:
+                parts.append("")
+            parts[-1] += piece + "\n"
+    return [escape(p.strip(), quote=False) for p in parts if p.strip()]
 
 
 def _settings():

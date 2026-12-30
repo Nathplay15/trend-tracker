@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace as Obj
 from unittest import mock
 
-from app import ai, analysis, backup, charts, events, formats, links, scheduler, scraper, taste, telegram_inbox, thumbs, timing, weekly
+from app import ai, analysis, assistant, backup, charts, events, formats, links, scheduler, scraper, taste, telegram_inbox, thumbs, timing, weekly
 from app.database import SessionLocal
 from app.migrations import migrate
 from app.models import AppSettings, ChartEntry, Idea, TrendItem, Watch
@@ -366,6 +366,123 @@ class Inbox(unittest.TestCase):
         self.assertEqual(self.sent, [])  # quiet in groups
         self.tell(5, "/start")
         self.assertIn("<code>5</code>", self.sent[-1])
+
+
+class Questions(WithFakeAI, unittest.TestCase):
+    """Questions asked to the bot, with a fake Telegram and a fake AI."""
+    @classmethod
+    def setUpClass(cls):
+        cls.start_ai()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fake.shutdown()
+
+    def setUp(self):
+        migrate()
+        assistant._talks.clear()
+        FakeAI.seen.clear()
+        self.sent, now = [], datetime.utcnow()
+        with SessionLocal() as db:
+            db.query(Watch).update({"telegram_chat_id": ""})
+            db.query(AppSettings).update({"ai_provider": "openai", "ai_base_url": self.ai_url, "ai_model": "m", "questions_per_day": 30, "questions_used": 0})
+            w = Watch(name="Ours", telegram_chat_id="-100", schedule_enabled=False, description="Sad piano songs")
+            other = Watch(name="Theirs", telegram_chat_id="-999", schedule_enabled=False)
+            db.add_all([w, other])
+            db.flush()
+            self.ids = [w.id, other.id]
+            for n, (watch, platform, title) in enumerate(((w, "tiktok", "Piano on the roof"), (w, "bilibili", "街头钢琴"), (other, "tiktok", "SECRET of another team"))):
+                db.add(TrendItem(watch_id=watch.id, platform=platform, source="discovery", title=title, caption=title, artist=f"A<{n}>", score=9 - n,
+                                 url=f"https://www.tiktok.com/@a/video/{n}", published_at=now - timedelta(days=2)))
+            db.add(Idea(watch_id=w.id, title="Film at the station", shoot_on="2027-01-05"))
+            db.commit()
+
+    def tearDown(self):
+        with SessionLocal() as db:
+            for model in (TrendItem, Idea):
+                db.query(model).filter(model.watch_id.in_(self.ids)).delete()
+            db.query(Watch).filter(Watch.id.in_(self.ids)).delete()
+            db.query(AppSettings).update({"ai_provider": "anthropic", "ai_base_url": "", "ai_model": ""})
+            db.commit()
+
+    def ask(self, text, chat=5, user=7, kind="private", answer="See [1], [2, 77] <b>", **message):
+        def call(method, **p):
+            if method == "getChatMember":
+                return {"status": "member" if (p["chat_id"], p["user_id"]) == ("-100", 7) else "left"}
+            if method == "getChat":
+                return {"type": "supergroup"}
+            if method == "sendMessage":
+                self.sent.append(p["text"])
+        call.bot_id = 42
+        before = len(FakeAI.seen)
+        with SessionLocal() as db, mock.patch.object(FakeAI, "answer", answer):
+            telegram_inbox.handle(db, call, {"message_id": 1, "chat": {"id": chat, "type": kind}, "from": {"id": user}, "text": text, **message})
+        return [seen[2]["messages"][-1]["content"] for seen in FakeAI.seen[before:]]
+
+    def test_answer_from_the_data(self):
+        prompt = self.ask("What works in China?")[0]
+        for expected in ("Piano on the roof", "街头钢琴", "Film at the station", "Sad piano songs", "What works in China?"):
+            self.assertIn(expected, prompt)
+        self.assertNotIn("SECRET", prompt)  # another team's watch
+        self.assertIn("&lt;b&gt;", self.sent[-1])
+        self.assertIn('href="https://www.tiktok.com/@a/video/0"', self.sent[-1])
+        self.assertIn("A&lt;1&gt;", self.sent[-1])
+        self.assertNotIn("[77]", self.sent[-1].split("\n\n")[-1])
+        follow = self.ask("And on TikTok?")[0]
+        self.assertIn("Question: What works in China?", follow)
+        self.assertNotIn("See [1]", follow)  # the numbers have changed since
+
+    def test_who_can_ask(self):
+        self.assertEqual(self.ask("What works?", user=8), [])  # a stranger
+        self.assertIn("not in the Telegram group", self.sent[-1])
+        self.sent.clear()
+        self.assertEqual(self.ask("What works?", chat=-100, kind="supergroup"), [])  # people talking together
+        self.assertEqual(self.ask("/ask What works?", chat=-200, kind="group"), [])  # another group
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.ask("/ask@our_bot What works?", chat=-100, kind="supergroup")), 1)
+        reply = {"reply_to_message": {"from": {"id": 42}, "text": "Today's top 10"}}
+        self.assertIn("Today's top 10", self.ask("Why the first?", chat=-100, kind="supergroup", **reply)[0])
+        reply["reply_to_message"]["from"]["id"] = 9
+        self.assertEqual(self.ask("Why?", chat=-100, kind="supergroup", **reply), [])
+
+    def test_limits_and_errors(self):
+        with SessionLocal() as db:
+            db.query(AppSettings).update({"questions_per_day": 1})
+            db.commit()
+        self.assertEqual(len(self.ask("One?")), 1)
+        self.assertEqual(self.ask("Two?"), [])
+        self.assertIn("limit of questions", self.sent[-1])
+        with SessionLocal() as db:
+            s = db.get(AppSettings, 1)
+            self.assertTrue(assistant.allowed_today(db, s, datetime.utcnow() + timedelta(days=1)))
+            s.questions_per_day = 30
+            s.questions_day = ""
+            db.commit()
+        with mock.patch.object(ai, "complete", side_effect=ai.AIError("The AI returned an empty answer")):
+            self.ask("Three?")
+        self.assertIn("Try again later.\nThe AI returned an empty answer", self.sent[-1])
+        with SessionLocal() as db:
+            db.query(AppSettings).update({"ai_provider": "chatgpt"})
+            db.commit()
+        with mock.patch.object(ai.chatgpt, "connected", return_value=True):
+            self.ask("Four?")
+        self.assertIn("only serves its owner", self.sent[-1])
+
+    def test_about_a_video(self):
+        with SessionLocal() as db:
+            video = db.query(TrendItem).filter(TrendItem.watch_id == self.ids[0], TrendItem.platform == "bilibili").one()
+            db.expunge(video)
+        with mock.patch.object(links, "add", return_value=(video, True)), mock.patch.object(analysis, "analyse") as analyse:
+            prompt = self.ask("Why does it work https://www.tiktok.com/@a/video/1 ?")[0]
+            self.assertTrue(analyse.called)
+            self.assertIn("The question is about video [1]", prompt)
+            self.assertIn("街头钢琴", prompt.split("[2]")[0])
+            self.assertEqual(self.ask("https://www.tiktok.com/@a/video/1"), [])  # only a link
+
+    def test_long_answers(self):
+        parts = telegram_inbox._parts("\n".join(["é" * 700] * 12) + "\n" + "x" * 5000)
+        self.assertGreater(len(parts), 3)
+        self.assertLess(max(map(len, parts)), 3200)
 
 
 class Timing(unittest.TestCase):
