@@ -3,12 +3,13 @@ import time
 
 import requests
 
-from .common import clean_text, from_ts, https, parse_count
+from .common import clean_text, from_ts, https, parse_count, seconds
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/130.0 Safari/537.36")
 SEARCH = "https://api.bilibili.com/x/web-interface/search/type"
 VIEW = "https://api.bilibili.com/x/web-interface/view"
+REPLIES = "https://api.bilibili.com/x/v2/reply"
 
 
 class BilibiliSource:
@@ -53,6 +54,7 @@ class BilibiliSource:
             "thumbnail": https(v.get("pic")),
             "sound": "",
             "published_at": from_ts(v.get("pubdate")),
+            "duration": seconds(v.get("duration")),
         }
 
     def artist_uploads(self, name: str, account: str) -> list[dict]:
@@ -67,6 +69,14 @@ class BilibiliSource:
         """Most viewed recent videos for a keyword (an artist's song or a theme)."""
         results = self._search(keyword, "click", max_age_days)
         return [self._to_item(v, source) for v in results if v.get("bvid")]
+
+    def comments(self, url: str) -> list[str]:
+        """The first comments (without an account, Bilibili only shows about three)."""
+        data = self.s.get(VIEW, params={"bvid": url.rsplit("/", 1)[-1]}, timeout=20).json().get("data") or {}
+        if not data.get("aid"):
+            return []
+        r = self.s.get(REPLIES, params={"type": 1, "oid": data["aid"], "sort": 2, "ps": 20}, timeout=20).json()
+        return [c["content"]["message"] for c in (r.get("data") or {}).get("replies") or []]
 
     def stats(self, urls: list[str]) -> dict[str, dict]:
         """Fresh numbers for known videos."""

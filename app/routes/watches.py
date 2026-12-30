@@ -15,8 +15,9 @@ from ..growth import RISING_WINDOW
 from ..i18n import tr
 from ..models import (
     DEFAULT_BLACKLIST, DEFAULT_CN_KEYWORDS, DEFAULT_HASHTAGS, DEFAULT_QUERIES, PLATFORMS, AppSettings, Brief, Creator, Favorite,
-    Idea, RunLog, TrendItem, User, VideoFeedback, VideoSnapshot, Watch,
+    Idea, RunLog, TrendItem, User, VideoAnalysis, VideoFeedback, VideoSnapshot, Watch,
 )
+from .. import weekly
 from ..redact import redact
 from ..scheduler import is_running, next_run, run_in_background, schedule_watch, unschedule_watch
 from ..scraper import get_artists, get_own, platform_availability
@@ -27,7 +28,7 @@ router = APIRouter(prefix="/api")
 FIELDS = ("name", "description", "yt_queries", "hashtags", "cn_keywords", "regions", "min_followers",
           "max_followers", "max_age_days", "self_promo_only", "blacklist_words", "excluded_artists", "top_n",
           "schedule_enabled", "scheduled_hour", "scheduled_minute", "telegram_chat_id", "language",
-          "alerts_enabled", "alert_sensitivity", "check_hours", "follow_charts")
+          "alerts_enabled", "alert_sensitivity", "check_hours", "follow_charts", "weekly_report", "auto_analyze")
 
 
 class ArtistIn(BaseModel):
@@ -69,6 +70,8 @@ class WatchIn(BaseModel):
     scheduled_minute: int = Field(0, ge=0, le=59)
     telegram_chat_id: str = ""
     follow_charts: bool = True
+    weekly_report: bool = True
+    auto_analyze: int = Field(3, ge=0, le=10)
     alerts_enabled: bool = True
     alert_sensitivity: Literal["low", "normal", "high"] = "normal"
     check_hours: Literal[1, 2, 3, 6, 12] = 3
@@ -215,7 +218,7 @@ def delete_watch(watch_id: int, user: User = Depends(require_role("editor")), db
     ids = [i for (i,) in db.query(TrendItem.id).filter(TrendItem.watch_id == w.id)]
     if ids:
         db.query(Favorite).filter(Favorite.video_id.in_(ids)).delete(synchronize_session=False)
-        for model in (VideoSnapshot, VideoFeedback):
+        for model in (VideoSnapshot, VideoFeedback, VideoAnalysis):
             db.query(model).filter(model.video_id.in_(ids)).delete(synchronize_session=False)
     for model in (Idea, TrendItem, Brief, RunLog, Creator):
         db.query(model).filter(model.watch_id == w.id).delete(synchronize_session=False)
@@ -259,3 +262,18 @@ def test_telegram(watch_id: int, user: User = Depends(require_role("editor")), d
     except Exception as e:
         raise HTTPException(400, redact(e))
     return {"message": "Test message sent"}
+
+
+@router.post("/watches/{watch_id}/weekly")
+def weekly_now(watch_id: int, user: User = Depends(require_role("editor")), db: Session = Depends(get_db)):
+    w = db.get(Watch, watch_id)
+    if not w or not w.telegram_chat_id:
+        raise HTTPException(400, "Set the watch's Telegram chat ID first")
+    s = db.get(AppSettings, 1)
+    if not s.telegram_bot_token:
+        raise HTTPException(400, "The Telegram bot token is not configured (Settings, admin)")
+    try:
+        weekly.send(db, w, s.telegram_bot_token)
+    except Exception as e:
+        raise HTTPException(400, redact(e)[:300])
+    return {"message": "Weekly report sent"}

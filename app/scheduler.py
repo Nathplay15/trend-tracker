@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from .ai_brief import generate_brief
-from . import ai, charts, thumbs
+from . import ai, analysis, charts, thumbs, weekly
 from .backup import back_up
 from .database import SessionLocal
 from .formats import classify_new
@@ -31,7 +31,7 @@ MAX_ALERTS = 5  # videos per alert message
 
 UPDATABLE = ("source", "title", "likes", "views", "comments", "shares", "saves", "creator_subscribers",
              "views_per_day", "follower_ratio", "vs_median", "engagement", "score", "thumbnail",
-             "sound", "caption")
+             "sound", "caption", "duration")
 
 
 def is_running(watch_id: int) -> bool:
@@ -54,7 +54,7 @@ def _upsert(db, watch_id: int, d: dict) -> TrendItem:
     item = db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.url == d["url"]).first()
     if item:
         for k in UPDATABLE:
-            if k in d and not (k == "source" and item.source == "manual"):
+            if k in d and not (k == "source" and item.source == "manual") and not (k == "duration" and not d[k]):
                 setattr(item, k, d[k])
         item.scraped_at = datetime.utcnow()
     else:
@@ -237,6 +237,9 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
         sounds = trending_sounds(others)
         log(f"Selection: {len(digest)} videos for the recap, {len(sounds)} sounds used by several creators")
 
+        if n := analysis.analyse_best(db, settings, fresh, watch.auto_analyze or 0, watch.language or "en", log):
+            log(f"Videos explained by the AI: {n}")
+
         brief_text = None
         if ai.ready(settings) and fresh:
             try:
@@ -294,6 +297,13 @@ def schedule_watch(w: Watch):
         scheduler.add_job(run_watch, "cron", args=[w.id], hour=w.scheduled_hour, minute=w.scheduled_minute,
                           id=job_id, misfire_grace_time=3600, coalesce=True, max_instances=1)
 
+    weekly_id = f"weekly_{w.id}"
+    if scheduler.get_job(weekly_id):
+        scheduler.remove_job(weekly_id)
+    if w.weekly_report:
+        # One hour after the daily run, so that the report has fresh numbers
+        scheduler.add_job(send_weekly, "cron", args=[w.id], day_of_week="mon", hour=min(w.scheduled_hour + 1, 23), minute=w.scheduled_minute,
+                          id=weekly_id, misfire_grace_time=6 * 3600, coalesce=True, max_instances=1)
 
     check_id = f"check_{w.id}"
     if scheduler.get_job(check_id):
@@ -305,9 +315,21 @@ def schedule_watch(w: Watch):
 
 
 def unschedule_watch(watch_id: int):
-    for job_id in (f"watch_{watch_id}", f"check_{watch_id}"):
+    for job_id in (f"watch_{watch_id}", f"check_{watch_id}", f"weekly_{watch_id}"):
         if scheduler.get_job(job_id):
             scheduler.remove_job(job_id)
+
+
+def send_weekly(watch_id: int):
+    db = SessionLocal()
+    try:
+        watch, settings = db.get(Watch, watch_id), db.get(AppSettings, 1)
+        if watch and settings.telegram_bot_token and watch.telegram_chat_id:
+            weekly.send(db, watch, settings.telegram_bot_token)
+    except Exception as e:
+        print(f"[weekly {watch_id}] {redact(e)}", flush=True)
+    finally:
+        db.close()
 
 
 def next_run(watch_id: int):

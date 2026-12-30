@@ -182,7 +182,7 @@ def delete_user(user_id: int, user: User = Depends(require_role("admin")), db: S
 
 # ---------- Global settings (admin) ----------
 SECRET_FIELDS = ("youtube_api_key", "apify_token", "anthropic_api_key", "telegram_bot_token", "instagram_token", "ai_api_key")
-PLAIN_FIELDS = ("apify_max_per_query", "apify_monthly_limit", "instagram_user_id", "ai_provider", "ai_base_url", "ai_model")
+PLAIN_FIELDS = ("apify_max_per_query", "apify_monthly_limit", "instagram_user_id", "ai_provider", "ai_base_url", "ai_model", "telegram_inbox")
 
 
 def _mask(v: str) -> dict:
@@ -215,6 +215,7 @@ class SettingsUpdate(BaseModel):
     ai_provider: Literal["anthropic", "openai"] | None = None
     ai_base_url: str | None = Field(None, max_length=300, pattern=r"^\s*(https?://\S+)?\s*$")
     ai_model: str | None = Field(None, max_length=120)
+    telegram_inbox: bool | None = None
 
 
 @router.patch("/settings")

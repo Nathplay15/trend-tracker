@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import charts
+from .. import charts, timing
 from ..auth import get_current_user
 from ..database import get_db
 from ..formats import classify, gaps, radar
@@ -34,7 +34,7 @@ def _watch(db: Session, watch_id: int) -> Watch:
 
 @router.get("/watches/{watch_id}/radar")
 def format_radar(watch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _watch(db, watch_id)
+    watch = _watch(db, watch_id)
     since = datetime.utcnow() - timedelta(days=30)
     videos = db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.source != "own",
                                         TrendItem.published_at >= since).all()
@@ -43,11 +43,13 @@ def format_radar(watch_id: int, user: User = Depends(get_current_user), db: Sess
             v.format = classify(f"{v.title} {v.caption}")
     db.commit()
     rows = radar(videos)
+    older = db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.source != "own",
+                                       TrendItem.published_at >= datetime.utcnow() - timedelta(days=120)).all()
     known = [v for v in videos if v.format and v.format != "other"]
     n_cn = sum(v.region == "CN" for v in known)
     found = gaps(rows, len(known) - n_cn, n_cn)
     ids = {i for r in [*rows, *found] for i in r["examples"]}
-    return {"formats": rows, "gaps": found, "total": len(videos), "classified": len(known),
+    return {"formats": rows, "timing": timing.best_slots(older, watch.regions), "gaps": found, "total": len(videos), "classified": len(known),
             "west": len(known) - n_cn, "china": n_cn, "videos": {v.id: item_dict(v) for v in videos if v.id in ids}}
 
 

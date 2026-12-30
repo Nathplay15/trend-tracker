@@ -9,11 +9,7 @@ from .database import Base, SessionLocal, engine
 from .models import DEFAULT_BLACKLIST, DEFAULT_HASHTAGS, DEFAULT_QUERIES, AppSettings, User, Watch
 from .redact import redact
 
-# Wrong handles inherited from the very first version (e.g. "chrisjamesmusic" is another
-# Chris James, a country singer from Maine): replaced with the known correct accounts.
-LEGACY_FIXES = {
-    "chris james": {"tiktok": "", "bilibili": "ChrisJames_", "cn_keyword": "Chris James Not Angry"},
-}
+# Accounts of the artists listed by name only in the very first version
 LEGACY_TIKTOK = {
     "henry moodie": "henrymoodie",
     "vaultboy": "vaultboymusic",
@@ -74,8 +70,6 @@ def _legacy_artists(cfg: dict) -> list[dict]:
             "bilibili": a.get("bilibili", ""),
             "cn_keyword": a.get("cn_keyword", ""),
         }
-        if key in LEGACY_FIXES and row["tiktok"] in ("", "chrisjamesmusic"):
-            row.update(LEGACY_FIXES[key])
         out.append(row)
     return out
 

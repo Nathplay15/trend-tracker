@@ -7,14 +7,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from .. import thumbs
+from .. import ai, analysis, links, thumbs
 from ..auth import get_current_user, require_role
 from ..database import get_db
-from ..formats import FORMATS, classify
+from ..formats import FORMATS
 from ..growth import RISING_WINDOW
-from ..models import Brief, Favorite, TrendItem, User, VideoFeedback, VideoSnapshot, Watch
-from ..scoring import compute_score
-from ..sources.by_link import fetch
+from ..models import AppSettings, Brief, Favorite, TrendItem, User, VideoAnalysis, VideoFeedback, VideoSnapshot, Watch
+from ..redact import redact
 from ..taste import rerank
 
 router = APIRouter(prefix="/api")
@@ -192,20 +191,37 @@ def add_by_link(body: LinkIn, user: User = Depends(require_role("editor")), db: 
     if not watch:
         raise HTTPException(404, "Watch not found")
     try:
-        d = fetch(body.url.strip())
+        video, _ = links.add(db, watch, body.url)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception:
         raise HTTPException(400, "This video could not be read. Check the link.")
-    video = db.query(TrendItem).filter(TrendItem.watch_id == watch.id, TrendItem.url == d["url"]).first()
-    if not video:
-        compute_score(d)
-        video = TrendItem(watch_id=watch.id, format=classify(f"{d['title']} {d['caption']}"), **d)
-        db.add(video)
-        db.commit()
-        thumbs.keep(db, [video])
-        rerank(db, watch.id)
     return item_dict(video, watch_name=watch.name)
+
+
+def _analysis_dict(row: VideoAnalysis | None) -> dict | None:
+    return row and {"content": row.content, "pictures": row.pictures, "comments": row.comments, "created_at": row.created_at}
+
+
+@router.get("/videos/{video_id}/analysis")
+def get_analysis(video_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = db.query(VideoAnalysis).filter(VideoAnalysis.video_id == video_id).first()
+    return {"analysis": _analysis_dict(row), "ai_ready": ai.ready(db.get(AppSettings, 1))}
+
+
+@router.post("/videos/{video_id}/analysis")
+def write_analysis(video_id: int, user: User = Depends(require_role("editor")), db: Session = Depends(get_db)):
+    video, settings = db.get(TrendItem, video_id), db.get(AppSettings, 1)
+    if not video:
+        raise HTTPException(404, "Video not found")
+    if not ai.ready(settings):
+        raise HTTPException(400, "No AI is configured")
+    watch = db.get(Watch, video.watch_id)
+    try:
+        row = analysis.analyse(db, settings, video, watch.language if watch else "en")
+    except Exception as e:
+        raise HTTPException(502, redact(e)[:300])
+    return {"analysis": _analysis_dict(row), "ai_ready": True}
 
 
 @router.get("/watches/{watch_id}/brief")

@@ -4,7 +4,9 @@ import re
 import unittest
 from pathlib import Path
 
+from app.events import FIXED, LUNAR
 from app.i18n import LANGUAGES, tr
+from app.weekly import FORMAT_NAMES
 
 APP = Path(__file__).resolve().parent.parent / "app"
 STRING = r'"((?:[^"\\]|\\.)*)"'
@@ -24,6 +26,10 @@ def used_texts() -> set[str]:
     for name, call in (("ai.py", "AIError"), ("sources/by_link.py", "ValueError"), ("telegram_bot.py", "tr\\(language, ")):
         pattern = (call if call.startswith("tr") else rf"\b{call}\(") + STRING
         texts.update(re.findall(pattern, (APP / name).read_text(encoding="utf-8")))
+    for name in ("telegram_inbox.py", "weekly.py"):
+        source = (APP / name).read_text(encoding="utf-8")
+        texts.update(b for _, b in re.findall(r"""\btr?\((?:lang, )?(["'])(.*?)\1""", source))
+    texts.update({*LUNAR, *FIXED, *FORMAT_NAMES.values()})
     return {json.loads(f'"{t}"') for t in texts}
 
 

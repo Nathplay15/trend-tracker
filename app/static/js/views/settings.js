@@ -64,6 +64,7 @@ export async function renderSettings(view) {
         <button class="btn" data-save="${key.k}">${t("Save")}</button>
         ${s[key.k].set ? `<button class="btn btn-ghost btn-danger" data-clear="${key.k}">${t("Remove")}</button>` : ""}
       </div>
+      ${key.k === "telegram_bot_token" ? `<label class="switch"><input type="checkbox" id="tg-inbox" ${s.telegram_inbox ? "checked" : ""}><span class="track"></span>${t("Add the video links sent to the bot (turn off if another program reads this bot)")}</label>` : ""}
     </div>`).join("")}
 
     <div class="card card-body stack" style="gap:12px">
@@ -130,6 +131,7 @@ export async function renderSettings(view) {
     save({ [b.dataset.save]: v }, b);
   });
   $$("[data-clear]").forEach(b => b.onclick = () => save({ [b.dataset.clear]: "" }, b));
+  $("#tg-inbox").onchange = e => save({ telegram_inbox: e.target.checked }, null);
   $("#perq-save").onclick = e => save({ apify_max_per_query: Number($("#perq").value), apify_monthly_limit: Number($("#mlimit").value) }, e.currentTarget);
   $("#ig-save").onclick = e => {
     const body = { instagram_user_id: $("#ig-id").value.trim() };

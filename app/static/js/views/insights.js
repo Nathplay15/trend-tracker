@@ -15,6 +15,13 @@ function head(title, subtitle, watchId, route) {
 
 const chartName = c => ({ douyin: t("Douyin sounds"), west_new: t("NetEase, new"), west_hot: t("NetEase, popular"), qq_west: "QQ Music", viral: t("NetEase, viral") })[c] || esc(c);
 
+// 1 January 2024 was a Monday
+const dayName = d => new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + d)));
+const zoneName = z => new Intl.DateTimeFormat(locale, { timeZone: z, timeZoneName: "longGeneric" }).formatToParts(new Date()).find(p => p.type === "timeZoneName")?.value || z;
+const lengthName = ([from, to]) => !to ? t("over {n} s", { n: from }) : !from ? t("under {n} s", { n: to }) : t("{a} to {b} s", { a: from, b: to });
+const slot = (s, name) => s ? `<strong>${esc(name(s.slot))}</strong><div class="small muted">${t("{rate} of {n} videos", { rate: pct(s.rate), n: s.count })}</div>`
+  : `<span class="small muted">${t("No clear difference")}</span>`;
+
 function pick(params) {
   const id = Number(params.get("watch")) || state.currentWatch;
   return state.watches.some(w => w.id === id) ? id : state.watches[0]?.id;
@@ -51,6 +58,13 @@ export async function renderRadar(view, params) {
           <td class="nowrap"><a href="${esc(s.links.bilibili)}" target="_blank" rel="noopener noreferrer">Bilibili</a> · <a href="${esc(s.links.douyin)}" target="_blank" rel="noopener noreferrer">Douyin</a></td></tr>`).join("")}</tbody></table></div>
         <p class="hint">${t("From the public charts of QQ Music and NetEase, without Apify. Updated {date}.", { date: ago(c.updated_at) })}</p>`
         : `<p class="muted card card-pad">${t("The charts could not be read yet.")}</p>`}</section>
+    <section class="stack-sm"><h2>${t("When to post, and how long")}</h2>
+      ${r.timing.length ? `<div class="card table-wrap"><table class="table"><thead><tr><th>${t("Platform")}</th><th>${t("Best day")}</th><th>${t("Best time")}</th><th>${t("Best length")}</th><th class="num">${t("Videos")}</th></tr></thead>
+        <tbody>${r.timing.map(p => `<tr><td>${pfBadge(p.platform)}</td>${p.total < 20 ? `<td colspan="3" class="small muted">${t("Not enough videos yet (at least 20)")}</td>`
+          : `<td>${slot(p.day, dayName)}</td><td>${slot(p.hour, h => `${h}:00–${h + 3}:00`)}${p.hour ? `<div class="small faint">${esc(zoneName(p.zone))}</div>` : ""}</td><td>${slot(p.length, lengthName)}</td>`}
+          <td class="num">${p.total}</td></tr>`).join("")}</tbody></table></div>
+        <p class="hint">${t("Share of the videos doing better than the median of their platform, over 120 days. A tendency among the videos collected, not a guarantee.")}</p>`
+        : `<p class="muted card card-pad">${t("Results will appear after the next run.")}</p>`}</section>
     <section class="stack-sm"><h2>${t("All formats")}</h2>
       ${r.formats.length ? `<div class="card table-wrap"><table class="table"><thead><tr>
         <th>${t("Format")}</th><th>${t("Trend")}</th><th class="num">${t("This week")}</th><th class="num">${t("Week before")}</th>

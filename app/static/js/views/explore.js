@@ -420,8 +420,10 @@ export function openVideo(i, items) {
         ${i.sound && !/^original sound/i.test(i.sound) ? `<div class="row">${icon("music")}<span>${esc(i.sound)}</span></div>` : ""}
         ${i.caption ? `<div class="stack-sm"><span class="label">${t("Caption")}</span><div class="caption-box">${esc(i.caption)}</div>
           ${!locale.startsWith("zh") && /[\u4e00-\u9fff]/.test(i.caption + i.title) ? `<a class="small" target="_blank" rel="noopener noreferrer" href="https://translate.google.com/?sl=zh-CN&tl=${locale.slice(0, 2)}&op=translate&text=${encodeURIComponent((i.title + "\n" + i.caption).slice(0, 1500))}">${icon("globe", 13)} ${t("Translate")}</a>` : ""}</div>` : ""}
+        <div class="stack-sm" data-analysis hidden></div>
         <div class="small muted stack-sm" style="gap:4px">
           ${i.creator_subscribers ? `<span>${icon("users", 13)} ${t("{n} followers", { n: fmt(i.creator_subscribers) })}</span>` : ""}
+          ${i.duration ? `<span>${icon("clock", 13)} ${t("Length: {n} s", { n: i.duration })}</span>` : ""}
           <span>${icon("clock", 13)} ${t("Published: {date}", { date: i.published_at ? when(i.published_at) : "—" })} · ${t("Found: {date}", { date: ago(i.first_seen_at) })}</span>
           ${i.watch_name ? `<span>${icon("radar", 13)} ${t("Watch: {name}", { name: esc(i.watch_name) })}</span>` : ""}
         </div>
@@ -436,6 +438,7 @@ export function openVideo(i, items) {
     onMount: m => {
       const chart = m.querySelector("[data-chart]");
       api(`/api/videos/${i.id}/history`).then(h => { if (chart.isConnected) growthChart(chart, h); }).catch(() => {});
+      loadAnalysis(m.querySelector("[data-analysis]"), i);
       m.querySelector("[data-board]")?.addEventListener("click", () => addToBoard(i));
       m.querySelectorAll("[data-vote]").forEach(b => b.onclick = () => sendVote(i, Number(b.dataset.vote)));
       m.querySelector("[data-copy]").onclick = async () => {
@@ -447,6 +450,28 @@ export function openVideo(i, items) {
       };
     },
   });
+}
+
+async function loadAnalysis(box, video) {
+  let r;
+  try { r = await api(`/api/videos/${video.id}/analysis`); } catch { return; }
+  const show = () => {
+    const a = r.analysis, write = can("editor") && r.ai_ready;
+    if (!box.isConnected || (!a && !write)) return;
+    box.hidden = false;
+    box.innerHTML = `<div class="row"><span class="label">${t("Why it works")}</span><span class="spacer"></span>
+        ${write ? `<button class="btn btn-sm">${icon("sparkles", 14)}${a ? t("Analyse again") : t("Analyse with AI")}</button>` : ""}</div>
+      ${a ? `<div class="caption-box" style="max-height:none">${esc(a.content)}</div>
+        <p class="hint">${t("Pictures seen by the AI: {n}. Comments read: {m}. It does not hear the sound.", { n: a.pictures, m: a.comments })}</p>`
+        : `<p class="hint">${t("The AI looks at the first seconds and reads the comments.")}</p>`}`;
+    box.querySelector("button")?.addEventListener("click", async e => {
+      const btn = e.currentTarget;
+      busy(btn, true, t("Analysing…"));
+      try { r = await api(`/api/videos/${video.id}/analysis`, { method: "POST" }); show(); }
+      catch (err) { toast(err.message, "error"); busy(btn, false); }
+    });
+  };
+  show();
 }
 
 // ---------- Brief / insights ----------

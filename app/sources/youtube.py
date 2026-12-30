@@ -99,6 +99,7 @@ class YouTubeSource:
             "thumbnail": f"https://i.ytimg.com/vi/{v['id']}/hqdefault.jpg",
             "sound": "",
             "published_at": _parse_dt(sn.get("publishedAt", "")),
+            "duration": _duration_s(v.get("contentDetails", {}).get("duration", "")),
         }
 
     def resolve_channel(self, name: str, handle: str = "") -> str | None:

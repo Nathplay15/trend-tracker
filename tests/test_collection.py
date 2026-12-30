@@ -111,7 +111,7 @@ class Upgrade(unittest.TestCase):
             CREATE TABLE config_settings (id INTEGER PRIMARY KEY, regions VARCHAR, search_queries TEXT, excluded_artists TEXT,
                 included_artists TEXT, min_followers INTEGER, max_followers INTEGER, scheduled_hour INTEGER,
                 scheduled_minute INTEGER, telegram_bot_token VARCHAR, telegram_chat_id VARCHAR, youtube_api_key VARCHAR);
-            INSERT INTO config_settings VALUES (1, 'US', 'q', '', 'Chris James, JVKE', 10, 20, 7, 30, 'bot', 'chat', 'key');
+            INSERT INTO config_settings VALUES (1, 'US', 'q', '', 'Some Artist, JVKE', 10, 20, 7, 30, 'bot', 'chat', 'key');
             CREATE TABLE trend_items (id INTEGER PRIMARY KEY, platform VARCHAR, title VARCHAR, artist VARCHAR,
                 creator_subscribers INTEGER, likes INTEGER, views INTEGER, region VARCHAR, url VARCHAR, scraped_at DATETIME);
             INSERT INTO trend_items VALUES (1,'tiktok','t','a',0,1,2,'','https://e.com/1','2026-01-01 00:00:00.000000'),

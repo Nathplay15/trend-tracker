@@ -1,5 +1,5 @@
 """Production board: ideas, from the inspiration to the published video."""
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -7,11 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import ai, thumbs
+from .. import ai, events, thumbs
 from ..ai_brief import shooting_plan
 from ..auth import get_current_user, require_role
 from ..database import get_db
-from ..models import AppSettings, Idea, TrendItem, User, Watch
+from ..models import AppSettings, Idea, TrendItem, User, VideoAnalysis, Watch
 from ..redact import redact
 from ..sources.by_link import canonical, platform_of
 from .videos import item_dict
@@ -28,6 +28,8 @@ class IdeaIn(BaseModel):
     status: Literal["idea", "to_shoot", "shot", "published"] | None = None
     assignee_id: int | None = None
     result_url: str | None = Field(None, max_length=500)
+    shoot_on: date | Literal[""] | None = None  # "" = no date
+    publish_on: date | Literal[""] | None = None
 
 
 def _result_url(url: str) -> str:
@@ -78,7 +80,8 @@ def create_idea(body: IdeaIn, user: User = Depends(require_role("editor")), db: 
     if not title:
         raise HTTPException(400, "Give the idea a title")
     idea = Idea(watch_id=watch.id, video_id=video.id if video else None, title=title, notes=body.notes or "",
-                status=body.status or "idea", created_by=user.id)
+                status=body.status or "idea", created_by=user.id,
+                shoot_on=str(body.shoot_on or ""), publish_on=str(body.publish_on or ""))
     db.add(idea)
     db.commit()
     if video:
@@ -103,6 +106,9 @@ def update_idea(idea_id: int, body: IdeaIn, user: User = Depends(require_role("e
         raise HTTPException(404, "User not found")
     if "result_url" in sent:
         sent["result_url"] = _result_url(sent["result_url"] or "")
+    for k in ("shoot_on", "publish_on"):
+        if sent.get(k) is not None:
+            sent[k] = str(sent[k])
     for k, v in sent.items():
         if v is not None or k == "assignee_id":
             setattr(idea, k, v)
@@ -125,10 +131,19 @@ def write_plan(idea_id: int, user: User = Depends(require_role("editor")), db: S
     if not ai.ready(settings):
         raise HTTPException(400, "No AI is configured")
     video = db.get(TrendItem, idea.video_id) if idea.video_id else None
+    why = db.query(VideoAnalysis.content).filter(VideoAnalysis.video_id == idea.video_id).scalar() if video else ""
     try:
-        plan = shooting_plan(settings, watch, idea.title, idea.notes, video)
+        plan = shooting_plan(settings, watch, idea.title, idea.notes, video, why or "")
     except Exception as e:
         raise HTTPException(502, redact(e)[:300])
     idea.plan, idea.updated_at = plan[:10000], datetime.utcnow()
     db.commit()
     return _dicts(db, [idea])[0]
+
+
+@router.get("/events")
+def list_events(start: date, end: date, user: User = Depends(get_current_user)):
+    """Holidays worth a video, for the calendar."""
+    if not start <= end <= start + timedelta(days=400):
+        raise HTTPException(400, "Choose a period of one year at most")
+    return events.between(start, end)

@@ -3,6 +3,20 @@
 Versions follow `MAJOR.MINOR.PATCH`: PATCH for fixes, MINOR for new features, MAJOR when an update
 needs something from you.
 
+## 1.1.0 - 2026-12-30
+
+### New
+- Share a video link with the Telegram bot from your phone: it joins the watch. Short links from the
+  Douyin, Xiaohongshu and Bilibili apps work.
+- Why a video works: the AI looks at its first seconds and reads the comments (YouTube, Bilibili).
+- Best day, time and length per platform, only when the difference is clear.
+- Calendar with shooting and publishing dates, and the Chinese and Western holidays.
+- Weekly report on Telegram, on Monday.
+
+### Fixed
+- The "Send a test message" button stayed busy after a click.
+- Publishing a version no longer collides with the build of `main`.
+
 ## 1.0.0 - 2026-12-30
 
 First numbered version.

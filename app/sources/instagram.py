@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from .apify import run_actor
+from .common import seconds
 
 REEL_ACTOR = "apify~instagram-reel-scraper"
 HASHTAG_ACTOR = "apify~instagram-hashtag-scraper"
@@ -42,6 +43,7 @@ def _to_item(d: dict, source: str, artist_name: str | None = None) -> dict | Non
         "thumbnail": d.get("displayUrl") or "",
         "sound": sound,
         "published_at": _dt(d.get("timestamp")),
+        "duration": seconds(d.get("videoDuration")),
     }
 
 

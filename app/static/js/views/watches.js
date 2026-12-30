@@ -111,7 +111,7 @@ const EMPTY = {
   regions: "US,GB", min_followers: 0, max_followers: 1000000, max_age_days: 14, self_promo_only: true,
   own: {}, excluded_artists: "taylor swift,ed sheeran,billie eilish,the weeknd,dua lipa", top_n: 10,
   schedule_enabled: true, scheduled_hour: 9, scheduled_minute: 0, telegram_chat_id: "", language: "en",
-  follow_charts: true, alerts_enabled: true, alert_sensitivity: "normal", check_hours: 3,
+  weekly_report: true, auto_analyze: 3, follow_charts: true, alerts_enabled: true, alert_sensitivity: "normal", check_hours: 3,
 };
 
 const hours = n => new Intl.NumberFormat(locale, { style: "unit", unit: "hour", unitDisplay: "long" }).format(n);
@@ -178,7 +178,7 @@ export async function renderWatchEditor(view, id) {
               <th title="${t("Searched on Douyin, Xiaohongshu and Bilibili to find videos using the song")}">${t("Song keyword (China)")}</th><th></th></tr></thead>
             <tbody id="artists"></tbody></table></div>
           ${editable ? `<div><button type="button" class="btn btn-sm" id="add-artist">${icon("plus", 14)}${t("Add an artist")}</button></div>` : ""}
-          <p class="hint">${t("TikTok / Instagram: username or profile link · YouTube: @handle (empty = automatic search) · Bilibili: exact account name or UID · Keyword: artist name + song title, e.g.")} <code>Chris James Not Angry</code></p>
+          <p class="hint">${t("TikTok / Instagram: username or profile link · YouTube: @handle (empty = automatic search) · Bilibili: exact account name or UID · Keyword: artist name + song title, e.g.")} <code>JVKE golden hour</code></p>
         </section>
 
         <section class="card card-body stack" id="s-west">
@@ -230,7 +230,12 @@ export async function renderWatchEditor(view, id) {
           <div class="field"><label for="f-lang">${t("Language of the recap and video ideas")}</label>
             <select class="select" id="f-lang" style="max-width:260px" ${dis}>${languageOptions(w.language)}</select></div>
           <p class="hint">${t("Add the bot to your group or channel, then get the chat ID (with @userinfobot for example). The bot itself is set up by an admin.")}</p>
-          ${id && editable ? `<div><button type="button" class="btn btn-sm" id="test-tg">${icon("send", 14)}${t("Send a test message")}</button></div>` : ""}
+          <p class="hint">${t("From your phone, share a video link with the bot: it joins this watch. In private, this works for the members of the group.")}</p>
+          <label class="switch"><input type="checkbox" id="f-weekly" ${w.weekly_report ? "checked" : ""} ${dis}><span class="track"></span>${t("Weekly report on Monday, one hour after the run")}</label>
+          <div class="field"><label for="f-analyze">${t("Best videos explained by the AI at each run")}</label>
+            <select class="select" id="f-analyze" style="max-width:260px" ${dis}>${[0, 1, 3, 5, 10].map(n => `<option value="${n}" ${n === w.auto_analyze ? "selected" : ""}>${n || t("None")}</option>`).join("")}</select></div>
+          ${id && editable ? `<div class="row wrap"><button type="button" class="btn btn-sm" id="test-tg">${icon("send", 14)}${t("Send a test message")}</button>
+            <button type="button" class="btn btn-sm" id="weekly-now">${icon("send", 14)}${t("Send the weekly report now")}</button></div>` : ""}
         </section>
 
         <section class="card card-body stack" id="s-alerts">
@@ -302,6 +307,7 @@ export async function renderWatchEditor(view, id) {
       schedule_enabled: $("#f-sched").checked, scheduled_hour: hh || 0, scheduled_minute: mm || 0,
       top_n: Number($("#f-top").value) || 10, telegram_chat_id: $("#f-chat").value.trim(),
       language: $("#f-lang").value,
+      weekly_report: $("#f-weekly").checked, auto_analyze: Number($("#f-analyze").value),
       follow_charts: $("#f-charts").checked, alerts_enabled: $("#f-alerts").checked, alert_sensitivity: $("#f-sens").value, check_hours: Number($("#f-every").value),
     };
   }
@@ -329,12 +335,20 @@ export async function renderWatchEditor(view, id) {
 
   $("#wf").addEventListener("submit", e => { e.preventDefault(); save(false); });
   $("#save-run")?.addEventListener("click", () => save(true));
+  $("#weekly-now")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    busy(btn, true);
+    try { toast(t((await api(`/api/watches/${id}/weekly`, { method: "POST" })).message)); }
+    catch (err) { toast(err.message, "error"); }
+    busy(btn, false);
+  });
   $("#test-tg")?.addEventListener("click", async e => {
     if (dirty) { toast(t("Save the watch first"), "error"); return; }
-    busy(e.currentTarget, true);
+    const btn = e.currentTarget;
+    busy(btn, true);
     try { const r = await api(`/api/watches/${id}/test-telegram`, { method: "POST" }); toast(t(r.message)); }
     catch (err) { toast(err.message, "error"); }
-    finally { busy(e.currentTarget, false); }
+    finally { busy(btn, false); }
   });
 
   if (id) loadRuns(id);

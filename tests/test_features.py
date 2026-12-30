@@ -5,15 +5,15 @@ import sqlite3
 import stat
 import threading
 import unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace as Obj
 from unittest import mock
 
-from app import ai, backup, charts, formats, scheduler, scraper, taste, thumbs
+from app import ai, analysis, backup, charts, events, formats, links, scheduler, scraper, taste, telegram_inbox, thumbs, timing, weekly
 from app.database import SessionLocal
 from app.migrations import migrate
-from app.models import AppSettings, ChartEntry, TrendItem, Watch
+from app.models import AppSettings, ChartEntry, Idea, TrendItem, Watch
 from app.sources import by_link, instagram_graph
 from tests.test_api import ApiCase
 
@@ -174,7 +174,7 @@ class Charts(unittest.TestCase):
         self.assertEqual(formats.classify("Live On The Street reaction", {"Live On The Street"}), "reaction")
 
     def test_western_songs(self):
-        for title, artist, western in (("Not Angry", "Chris James", True), ("晴天", "周杰伦", False), ("DEPENDS", "XG", True),
+        for title, artist, western in (("My Song", "Some Artist", True), ("晴天", "周杰伦", False), ("DEPENDS", "XG", True),
                                        ("Hello (feat. 王菲)", "X", False), ("Song", "Ado, 藤原聡", True), ("x", "", False)):
             self.assertEqual(charts.is_western(title, artist), western, title)
         self.assertEqual(charts.search_words("VOGUE (feat. X) [Live]", "Don Toliver, X"), "VOGUE Don Toliver")
@@ -260,6 +260,101 @@ class SourceFailure(unittest.TestCase):
         self.assertEqual(sent, [["tiktok"]])
 
 
+class SharedLinks(unittest.TestCase):
+    def test_text_of_the_apps(self):
+        douyin = "7.43 复制打开抖音，看看【小明的作品】街头唱歌 # 原创 https://v.douyin.com/abc123/ aBc:/ 12/30"
+        self.assertEqual(links.find(douyin), ["https://v.douyin.com/abc123/"])
+        self.assertEqual(by_link.shared_text(douyin), ("街头唱歌 # 原创", "小明"))
+        rednote = "【我写的歌 - Anna | 小红书 - 你的生活兴趣社区】 http://xhslink.com/a/xyz，复制本条信息"
+        self.assertEqual(links.find(rednote), ["https://xhslink.com/a/xyz"])
+        self.assertEqual(by_link.shared_text(rednote), ("我写的歌", "Anna"))
+        self.assertEqual(links.find("https://evil.org/x http://127.0.0.1/ https://youtu.be/abcdefghijk https://youtu.be/abcdefghijk"),
+                         ["https://youtu.be/abcdefghijk"])
+
+    def test_short_links_stay_on_their_platform(self):
+        def hop(target):
+            return lambda *a, **k: Obj(headers={"location": target}, close=lambda: None)
+        with mock.patch.object(by_link.requests, "get", hop("https://www.iesdouyin.com/share/video/7300000000000000001/?x=1")):
+            self.assertEqual(by_link.canonical("douyin", by_link.expand("https://v.douyin.com/a/")), "https://www.douyin.com/video/7300000000000000001")
+        for target in ("http://127.0.0.1:8000/", "https://evil.org/", "https://www.tiktok.com/@a/video/1", ""):
+            with mock.patch.object(by_link.requests, "get", hop(target)):
+                self.assertEqual(by_link.expand("https://v.douyin.com/a/"), "https://v.douyin.com/a/", target)
+
+
+class Inbox(unittest.TestCase):
+    """Links sent to the bot, with a fake Telegram."""
+    def setUp(self):
+        migrate()
+        self.sent, self.members, self.kind = [], {}, "supergroup"
+        with SessionLocal() as db:
+            db.query(Watch).update({"telegram_chat_id": ""})
+            w = Watch(name="Inbox <1>", telegram_chat_id="-100", schedule_enabled=False)
+            db.add(w)
+            db.commit()
+            self.watch = w.id
+
+    def tearDown(self):
+        with SessionLocal() as db:
+            db.query(TrendItem).filter(TrendItem.watch_id == self.watch).delete()
+            db.query(Watch).filter(Watch.id == self.watch).delete()
+            db.commit()
+
+    def tell(self, chat, text, user=7, kind="private"):
+        def call(method, **p):
+            if method == "getChatMember":
+                return {"status": self.members.get(p["user_id"], "left")}
+            if method == "getChat":
+                return {"type": self.kind}
+            self.sent.append(p["text"])
+        with SessionLocal() as db:
+            telegram_inbox.handle(db, call, {"message_id": 1, "chat": {"id": chat, "type": kind}, "from": {"id": user}, "text": text})
+            return db.query(TrendItem).filter(TrendItem.watch_id == self.watch).count()
+
+    def test_who_can_add(self):
+        link = "看看【小明的作品】唱歌 https://www.douyin.com/video/7300000000000000001"
+        self.assertEqual(self.tell(5, link), 0)  # a stranger, in private
+        self.assertIn("<code>5</code>", self.sent[-1])
+        self.assertEqual(self.tell(-200, link, kind="group"), 0)  # another group: no answer
+        self.assertEqual(len(self.sent), 1)
+        self.members[7] = "member"
+        self.kind = "channel"  # anyone can subscribe to a channel
+        self.assertEqual(self.tell(5, link), 0)
+        self.kind = "supergroup"
+        self.assertEqual(self.tell(5, link), 1)
+        self.assertIn("Inbox &lt;1&gt;", self.sent[-1])
+        self.assertIn("唱歌", self.sent[-1])
+        self.assertEqual(self.tell(-100, link, kind="supergroup"), 1)  # the watch's group, same video
+        self.assertIn("already there", self.sent[-1])
+
+    def test_other_messages(self):
+        self.tell(-100, "hello", kind="supergroup")
+        self.assertEqual(self.sent, [])  # quiet in groups
+        self.tell(5, "/start")
+        self.assertIn("<code>5</code>", self.sent[-1])
+
+
+class Timing(unittest.TestCase):
+    def test_only_clear_differences(self):
+        # Mondays at 02:00 UTC (10:00 in China), 20 s long, do better
+        monday = datetime(2026, 1, 5, 2)
+        rows = [Obj(platform="bilibili", artist=f"A{n % 5}", score=10 + n, published_at=monday, duration=20) for n in range(20)]
+        rows += [Obj(platform="bilibili", artist=f"A{n % 5}", score=n / 10, published_at=monday + timedelta(days=2, hours=9), duration=100) for n in range(20)]
+        rows += [Obj(platform="tiktok", artist="A", score=1, published_at=monday, duration=0)] * 5
+        best, few = timing.best_slots(rows, "GB,US")
+        self.assertEqual((best["zone"], best["day"]["slot"], best["hour"]["slot"], best["length"]["slot"]), ("Asia/Shanghai", 0, 9, [15, 30]))
+        self.assertEqual((few["zone"], few["day"]), ("Europe/London", None))
+        for r in rows:
+            r.artist = "One artist"  # their habits prove nothing
+        self.assertIsNone(timing.best_slots(rows, "")[0]["hour"])
+        same = [Obj(platform="youtube", artist=f"A{n}", score=n % 2, published_at=monday + timedelta(days=n // 2 % 7), duration=30) for n in range(140)]
+        self.assertIsNone(timing.best_slots(same, "")[0]["day"])
+
+    def test_holidays(self):
+        self.assertEqual([e["name"] for e in events.between(date(2027, 2, 1), date(2027, 2, 28))],
+                         ["Chinese New Year", "Valentine's Day", "Lantern Festival"])
+        self.assertEqual([e["name"] for e in events.upcoming(3, date(2026, 12, 30))], ["New Year"])
+
+
 class Board(WithFakeAI, ApiCase):
     """New screens, through the API."""
     @classmethod
@@ -321,6 +416,59 @@ class Board(WithFakeAI, ApiCase):
         self.assertEqual(self.call("DELETE", f"/api/watches/{w}", self.admin).status_code, 200)
         self.assertEqual(self.call("GET", f"/api/ideas?watch_id={w}", self.admin).json(), [])
         self.call("PATCH", "/api/settings", self.admin, json={"ai_provider": "anthropic", "ai_base_url": "", "ai_model": "", "ai_api_key": ""})
+
+    def test_dates_and_weekly_report(self):
+        w = self.new_watch(name="My <watch>", language="fr", own={"tiktok": "ours"})["id"]
+        video = self.videos(w)[0]
+        self.videos(w, source="own")
+        idea = self.call("POST", "/api/ideas", self.admin, json={"video_id": video}).json()
+        url, soon = f"/api/ideas/{idea['id']}", (date.today() + timedelta(days=2)).isoformat()
+        self.assertEqual(self.call("PATCH", url, self.admin, json={"shoot_on": "2027-02-30"}).status_code, 422)
+        r = self.call("PATCH", url, self.admin, json={"shoot_on": "2026-01-01", "publish_on": soon}).json()
+        self.assertEqual((r["shoot_on"], r["publish_on"]), ("2026-01-01", soon))
+        with SessionLocal() as db:
+            text = "".join(weekly.report(db, db.get(Watch, w)))
+        for part in ("My &lt;watch&gt; — la semaine", "Meilleures vidéos de la semaine", "en retard", "Publication: A0: V0", "Notre artiste"):
+            self.assertIn(part, text)
+        self.assertEqual(self.call("PATCH", url, self.admin, json={"shoot_on": ""}).json()["shoot_on"], "")
+        self.assertEqual(self.call("GET", "/api/events?start=2027-02-01&end=2027-02-10", self.admin).json()[0]["name"], "Chinese New Year")
+        self.assertEqual(self.call("GET", "/api/events?start=2027-02-01&end=2030-02-10", self.admin).status_code, 400)
+        self.assertEqual(self.call("POST", f"/api/watches/{w}/weekly", self.admin).status_code, 400)  # no chat
+        self.assertEqual(self.call("POST", f"/api/watches/{w}/weekly", self.tokens["viewer"]).status_code, 403)
+
+    def test_video_analysis(self):
+        w = self.new_watch(language="fr")["id"]
+        video = self.videos(w)[0]
+        url = f"/api/videos/{video}/analysis"
+        self.assertEqual(self.call("POST", url, self.admin).status_code, 400)  # no AI
+        self.call("PATCH", "/api/settings", self.admin, json={"ai_provider": "openai", "ai_base_url": self.ai_url, "ai_model": "m"})
+        jpeg = b"\xff\xd8\xff" + b"0" * 20
+        with mock.patch.object(analysis, "pictures", lambda *a: [jpeg, jpeg]), mock.patch.object(analysis, "comments", lambda *a: ["love it"]), \
+                mock.patch.object(FakeAI, "answer", "🪝 HOOK"):
+            self.assertEqual(self.call("POST", url, self.tokens["viewer"]).status_code, 403)
+            r = self.call("POST", url, self.tokens["editor"]).json()["analysis"]
+            self.assertEqual((r["content"], r["pictures"], r["comments"]), ("🪝 HOOK", 2, 1))
+            sent = FakeAI.seen[-1][2]["messages"]
+            self.assertIn("French", sent[0]["content"])
+            self.assertEqual([p["type"] for p in sent[1]["content"]], ["image_url", "image_url", "text"])
+            self.assertTrue(sent[1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+            # A model that cannot read pictures: second try with the text only
+            real, calls = ai.complete, []
+
+            def blind(s, system, prompt, images=()):
+                calls.append(len(images))
+                if images:
+                    error = ai.AIError("no pictures")
+                    error.refused_input = True
+                    raise error
+                return real(s, system, prompt)
+            with mock.patch.object(ai, "complete", blind):
+                self.assertEqual(self.call("POST", url, self.admin).json()["analysis"]["pictures"], 0)
+            self.assertEqual(calls, [2, 0])
+        self.assertEqual(self.call("GET", url, self.tokens["viewer"]).json()["analysis"]["content"], "🪝 HOOK")
+        self.assertEqual(self.call("DELETE", f"/api/watches/{w}", self.admin).status_code, 200)
+        self.assertIsNone(self.call("GET", url, self.admin).json()["analysis"])
+        self.call("PATCH", "/api/settings", self.admin, json={"ai_provider": "anthropic", "ai_base_url": "", "ai_model": ""})
 
     def test_radar_and_new_watch(self):
         w = self.new_watch()

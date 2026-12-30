@@ -3,7 +3,7 @@
 No public view count: the score relies on likes + saves + comments.
 """
 from .apify import run_actor
-from .common import from_ts, parse_count
+from .common import from_ts, parse_count, seconds
 
 ACTOR = "zen-studio~rednote-search-scraper"
 
@@ -58,5 +58,6 @@ def search(token: str, keywords: list[str], source: str, max_age_days: int, per_
             "thumbnail": video.get("thumbnail") or _first_image(d.get("images")),
             "sound": "",
             "published_at": from_ts(d.get("timestamp")),
+            "duration": seconds(video.get("duration")),
         })
     return items

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import yt_dlp
 
 from .apify import run_actor
+from .common import seconds
 
 TIKTOK_ACTOR = "clockworks~tiktok-scraper"
 
@@ -66,6 +67,7 @@ def profile_videos_ytdlp(artist_name: str, handle: str, count: int = 15) -> list
             "thumbnail": next((t["url"] for t in e.get("thumbnails") or [] if t.get("id") == "cover"), ""),
             "sound": f"{track} — {artists}" if track and artists and track.lower() != "original sound" else track,
             "published_at": _dt_from_ts(e.get("timestamp")),
+            "duration": seconds(e.get("duration")),
         })
     return items
 
@@ -96,6 +98,7 @@ def _from_apify(d: dict, source: str, artist_name: str | None = None) -> dict | 
         "thumbnail": (d.get("videoMeta") or {}).get("coverUrl") or "",
         "sound": sound,
         "published_at": _dt_from_iso(d.get("createTimeISO")) or _dt_from_ts(d.get("createTime")),
+        "duration": seconds((d.get("videoMeta") or {}).get("duration")),
     }
 
 

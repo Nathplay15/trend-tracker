@@ -1,6 +1,6 @@
 """Douyin (抖音) through Apify (zen-studio/douyin-search-scraper), ~$5 / 1,000 results."""
 from .apify import run_actor
-from .common import from_iso, from_ts, parse_count
+from .common import from_iso, from_ts, parse_count, seconds
 
 ACTOR = "zen-studio~douyin-search-scraper"
 
@@ -49,5 +49,6 @@ def search(token: str, keywords: list[str], source: str, max_age_days: int, per_
             "thumbnail": (d.get("videoMeta") or {}).get("cover") or "",
             "sound": sound,
             "published_at": from_ts(d.get("createTime")) or from_iso(d.get("createDate")),
+            "duration": seconds((d.get("videoMeta") or {}).get("duration")),
         })
     return items

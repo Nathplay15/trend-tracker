@@ -23,6 +23,20 @@ def parse_count(v) -> int:
         return 0
 
 
+def seconds(v) -> int:
+    """Converts 15, 15.6, "1:05", "1:02:03" or milliseconds to seconds."""
+    try:
+        if isinstance(v, str) and ":" in v:
+            total = 0
+            for part in v.split(":"):
+                total = total * 60 + int(part)
+            return total
+        n = float(v or 0)
+        return round(n / 1000 if n >= 10_000 else n)
+    except ValueError:
+        return 0
+
+
 def clean_text(s: str) -> str:
     return html.unescape(_TAG_RE.sub("", s or "")).strip()
 

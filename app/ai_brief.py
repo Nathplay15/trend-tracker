@@ -8,7 +8,7 @@ You are given the videos that are outperforming right now (high score = far more
 for that creator), in three categories:
 - [artist]: posted by a followed artist
 - [usage]: another creator uses or mentions a followed artist's song (this is often where a track \
-takes off, like Chris James' "Not Angry" on Douyin)
+takes off)
 - [discovery]: a creator found through keywords
 
 Chinese captions: translate them in one sentence when you use them. \
@@ -92,8 +92,10 @@ PLAN_FORMAT = """Structure of the answer:
 Stay under 2500 characters."""
 
 
-def shooting_plan(settings, watch, title: str, notes: str, video) -> str:
+def shooting_plan(settings, watch, title: str, notes: str, video, analysis: str = "") -> str:
     inspiration = _fmt_item(1, video) if video else "(none: rely on the title and the notes)"
+    if analysis:
+        inspiration += f"\n\nWhy it works:\n{analysis}"
     prompt = (f"<artist>\n{(watch.description or '').strip() or '(no description provided)'}\n</artist>\n\n"
               f"<inspiration>\n{inspiration}\n</inspiration>\n\n<idea>\n{title}\n{notes}\n</idea>\n\n{PLAN_FORMAT}")
     return ai.complete(settings, PLAN_SYSTEM.replace("{language}", LANGUAGES.get(watch.language, "English")), prompt)

@@ -4,6 +4,7 @@
 - openai:    any server speaking the OpenAI "chat completions" format: Ollama, LM Studio,
              OpenAI, Gemini, Mistral, DeepSeek, OpenRouter...
 """
+import base64
 import json
 import re
 
@@ -15,7 +16,7 @@ TIMEOUT_S = 300  # local models can be slow
 
 
 class AIError(RuntimeError):
-    pass
+    refused_input = False  # the server refused the request itself (HTTP 4xx), e.g. pictures
 
 
 def ready(settings) -> bool:
@@ -32,10 +33,15 @@ def _url(settings, path: str) -> str:
     return settings.ai_base_url.rstrip("/") + path
 
 
-def complete(settings, system: str, prompt: str) -> str:
+def _media_type(image: bytes) -> str:
+    return "image/png" if image[:4] == b"\x89PNG" else "image/webp" if image[8:12] == b"WEBP" else "image/jpeg"
+
+
+def complete(settings, system: str, prompt: str, images: list[bytes] = ()) -> str:
     if not ready(settings):
         raise AIError("No AI is configured")
-    text = _openai(settings, system, prompt) if settings.ai_provider == "openai" else _claude(settings, system, prompt)
+    ask = _openai if settings.ai_provider == "openai" else _claude
+    text = ask(settings, system, prompt, images)
     # Local reasoning models write their thoughts before the answer
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
     if not text:
@@ -43,7 +49,9 @@ def complete(settings, system: str, prompt: str) -> str:
     return text
 
 
-def _claude(settings, system: str, prompt: str) -> str:
+def _claude(settings, system: str, prompt: str, images) -> str:
+    content = [{"type": "image", "source": {"type": "base64", "media_type": _media_type(i), "data": base64.b64encode(i).decode()}}
+               for i in images]
     resp = anthropic.Anthropic(api_key=settings.anthropic_api_key).beta.messages.create(
         model=settings.ai_model if (settings.ai_model or "").startswith("claude-") else CLAUDE_MODEL,
         max_tokens=16000,
@@ -51,25 +59,31 @@ def _claude(settings, system: str, prompt: str) -> str:
         output_config={"effort": "medium"},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": [*content, {"type": "text", "text": prompt}]}],
     )
     if resp.stop_reason == "refusal":
         raise AIError("The AI declined to answer")
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
-def _openai(settings, system: str, prompt: str) -> str:
+def _openai(settings, system: str, prompt: str, images) -> str:
+    content = prompt if not images else [
+        *({"type": "image_url", "image_url": {"url": f"data:{_media_type(i)};base64,{base64.b64encode(i).decode()}"}} for i in images),
+        {"type": "text", "text": prompt}]
     try:
         r = requests.post(_url(settings, "/chat/completions"), headers=_headers(settings), timeout=TIMEOUT_S, json={
             "model": settings.ai_model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
         })
     except requests.Timeout:
         raise AIError("The AI server took too long to answer") from None
     except requests.RequestException:
         raise AIError("The AI server cannot be reached") from None
     if r.status_code >= 400:
-        raise AIError(f"AI server HTTP {r.status_code}: {r.text[:200]}")
+        error = AIError(f"AI server HTTP {r.status_code}: {r.text[:200]}")
+        # Ollama answers 500 when a model cannot read pictures
+        error.refused_input = r.status_code in (400, 404, 415, 422, 500)
+        raise error
     try:
         return r.json()["choices"][0]["message"]["content"] or ""
     except (ValueError, KeyError, IndexError, TypeError):

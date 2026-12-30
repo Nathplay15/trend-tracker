@@ -14,6 +14,10 @@ them into video ideas for your artists.
 - **Votes**: 👍 / 👎 teach each watch what you like. A disliked video disappears for you.
 - **Production board**: from the idea to the published video, with an AI shooting plan, then the
   results of your artist's videos, inspired ones against the others.
+- **From your phone**: share a video link with the Telegram bot, it joins the watch.
+- **Why it works**: the AI looks at the first seconds of a video and reads its comments.
+- **When to post**: best day, time and length per platform, when the difference is clear.
+- **Calendar and weekly report**: shooting and publishing dates, Chinese and Western holidays.
 - **AI of your choice** (optional): Claude, Ollama on your own server, OpenAI, Gemini, Mistral,
   DeepSeek, Muse, OpenRouter or any OpenAI-compatible server. Writes video ideas and shooting plans.
 - **Teams**: accounts, roles, personal favorites, shared watches.
@@ -88,6 +92,22 @@ the sounds used on Douyin) and NetEase: the Western songs rising there are searc
 **Ollama**: in *API keys & sources*, choose Ollama and its address. On the same machine as the app, use
 `http://host.docker.internal:11434/v1`. Ollama must listen on the network (`OLLAMA_HOST=0.0.0.0`): keep
 its port closed to the Internet.
+
+## Telegram bot
+
+- **Links**: send the bot a TikTok, Instagram, YouTube, Douyin, Xiaohongshu or Bilibili link. In a group,
+  bots do not see ordinary messages by default: write to the bot in private instead. This works for the
+  members of a watch's group (make the bot an admin of the group so that it can check).
+- `/id` gives the ID of a chat, to paste in the watch.
+- Only one program can read a bot. If yours is used elsewhere, turn the option off in *API keys & sources*.
+- Telegram is blocked in mainland China: the team needs a VPN there. Everything else works without it.
+
+## Video analysis
+
+The video is downloaded in low quality to a temporary folder, up to 7 pictures of its first 15 seconds are
+sent to your AI with up to 50 comments, then it is deleted. Works for TikTok, YouTube and Bilibili; for the
+others, only the thumbnail and the caption are used. Choose a model that reads pictures (with Ollama, for
+example `qwen2.5vl`). Three videos are analysed per run by default: set it to *None* in the watch to save money.
 
 ## Production
 

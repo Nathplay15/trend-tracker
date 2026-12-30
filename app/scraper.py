@@ -3,7 +3,7 @@
 Kinds of results (`source` field):
 - watch     : videos posted by the followed artists
 - song      : videos by other creators who use / mention the artist or their song
-              (that is how Chris James' "Not Angry" blew up on Douyin)
+              (often how a track takes off on Douyin)
 - discovery : new creators found through keywords / hashtags
 - manual    : added by its link
 - own       : posted by the team's artist, kept apart from the trends

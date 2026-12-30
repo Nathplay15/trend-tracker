@@ -64,6 +64,7 @@ class AppSettings(Base):
     ai_base_url = Column(String, default="")
     ai_model = Column(String, default="")
     ai_api_key = Column(String, default="")
+    telegram_inbox = Column(Boolean, default=True)  # read the links sent to the bot
 
 
 class Watch(Base):
@@ -106,6 +107,8 @@ class Watch(Base):
     apify_yield = Column(Text, default="{}")    # {search: [results asked, new useful videos]}
     follow_charts = Column(Boolean, default=True)  # search the Western songs of the Chinese charts
     chart_cursor = Column(Integer, default=0)
+    weekly_report = Column(Boolean, default=True)  # on Monday, on Telegram
+    auto_analyze = Column(Integer, default=3)      # best videos explained by the AI, per run
 
 
 class TrendItem(Base):
@@ -129,6 +132,7 @@ class TrendItem(Base):
     thumbnail = Column(String, default="")
     sound = Column(String, default="")
     published_at = Column(DateTime, nullable=True)
+    duration = Column(Integer, default=0)  # seconds, 0 = unknown
     views_per_day = Column(Float, default=0)
     follower_ratio = Column(Float, default=0)
     vs_median = Column(Float, default=0)
@@ -177,6 +181,17 @@ class VideoFeedback(Base):
     value = Column(Integer)  # 1 or -1
 
 
+class VideoAnalysis(Base):
+    """Why a video works, explained by the AI."""
+    __tablename__ = "video_analyses"
+    id = Column(Integer, primary_key=True)
+    video_id = Column(Integer, ForeignKey("trend_items.id"), unique=True, index=True)
+    content = Column(Text, default="")
+    pictures = Column(Integer, default=0)  # what the AI was given
+    comments = Column(Integer, default=0)
+    created_at = Column(DateTime, default=utcnow)
+
+
 IDEA_STATUSES = ["idea", "to_shoot", "shot", "published"]
 
 
@@ -192,6 +207,8 @@ class Idea(Base):
     status = Column(String, default="idea", index=True)
     assignee_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     result_url = Column(String, default="")  # the published video
+    shoot_on = Column(String, default="")    # YYYY-MM-DD
+    publish_on = Column(String, default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow)

@@ -46,6 +46,22 @@ def _download(url: str) -> str:
     return name
 
 
+def read(it: TrendItem) -> bytes:
+    """The thumbnail itself: the local copy, else the platform's image server."""
+    try:
+        if it.thumb_file and NAME_RE.fullmatch(it.thumb_file):
+            with open(os.path.join(FOLDER, it.thumb_file), "rb") as f:
+                return f.read()
+        parts = urlsplit(it.thumbnail or "")
+        if allowed(it.thumbnail) or (parts.scheme == "https" and (parts.hostname or "").endswith((".ytimg.com", ".hdslb.com"))):
+            r = requests.get(it.thumbnail, timeout=10, allow_redirects=False)
+            if r.status_code == 200 and r.headers.get("content-type", "").split(";")[0] in TYPES and len(r.content) <= MAX_BYTES:
+                return r.content
+    except (requests.RequestException, OSError):
+        pass
+    return b""
+
+
 def keep(db, items: list[TrendItem]) -> int:
     todo = [it for it in items if not it.thumb_file and allowed(it.thumbnail)]
     if not todo:

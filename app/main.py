@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .migrations import migrate
 from .routes import board, insights, users, videos, watches
+from . import telegram_inbox
 from .thumbs import FOLDER as THUMBS
 from .scheduler import schedule_all, scheduler
 from .version import __version__
@@ -28,7 +29,9 @@ async def lifespan(_: FastAPI):
     schedule_all()
     if not scheduler.running:
         scheduler.start()
+    telegram_inbox.start()
     yield
+    telegram_inbox.stop()
     if scheduler.running:
         scheduler.shutdown(wait=False)
 
