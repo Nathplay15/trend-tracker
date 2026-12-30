@@ -794,6 +794,18 @@ class Board(WithFakeAI, ApiCase):
         self.assertEqual(self.call("POST", f"/api/watches/{w}/weekly", self.admin).status_code, 400)  # no chat
         self.assertEqual(self.call("POST", f"/api/watches/{w}/weekly", self.tokens["viewer"]).status_code, 403)
 
+    def test_setup_guide(self):
+        w = self.new_watch(description="", artists=[], telegram_chat_id="")["id"]
+        url = f"/api/watches/{w}/setup"
+        steps = self.call("GET", url, self.tokens["editor"]).json()
+        self.assertEqual({k for k in ("description", "own", "artists", "chat", "run") if steps[k]}, set())
+        w = self.new_watch(description="Sad piano songs, a deep voice, films alone at night", telegram_chat_id="-1",
+                           own={"tiktok": "me"}, artists=[{"name": n} for n in "abc"])["id"]
+        steps = self.call("GET", f"/api/watches/{w}/setup", self.tokens["editor"]).json()
+        self.assertTrue(all(steps[k] for k in ("description", "own", "artists", "chat")))
+        self.assertTrue(all(isinstance(v, bool) for v in steps.values()))  # nothing of the settings leaks
+        self.assertEqual(self.call("GET", "/api/watches/99999/setup", self.admin).status_code, 404)
+
     def test_video_analysis(self):
         w = self.new_watch(language="fr")["id"]
         video = self.videos(w)[0]

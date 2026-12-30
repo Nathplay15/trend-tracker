@@ -50,9 +50,9 @@ function usageHtml(months) {
   const rows = (list, label) => list.map(g => `<tr><td>${esc(label(g.name))}</td><td class="num">${fmt(g.requests)}</td><td class="num">${g.tokens ? fmt(g.tokens) : "—"}</td><td class="num">${cost(g)}</td></tr>`).join("");
   return `<details><summary class="small"><strong>${t("AI use")}</strong> · ${esc(name(now.month))} · ${tn("{n} request", "{n} requests", now.requests)}${now.cost ? ` · ≈ ${usd(now.cost)}` : ""}</summary>
     <div class="stack" style="gap:12px;margin-top:12px">
-      <div class="table-wrap"><table class="table"><thead><tr><th>${t("Model")}</th><th class="num">${t("Requests")}</th><th class="num">${t("Tokens")}</th><th class="num">${t("Cost")}</th></tr></thead>
+      <div class="table-wrap"><table class="table compact"><thead><tr><th>${t("Model")}</th><th class="num">${t("Requests")}</th><th class="num">${t("Tokens")}</th><th class="num">${t("Cost")}</th></tr></thead>
         <tbody>${rows(now.models, n => n)}</tbody></table></div>
-      <div class="table-wrap"><table class="table"><thead><tr><th>${t("Used for")}</th><th class="num">${t("Requests")}</th><th class="num">${t("Tokens")}</th><th class="num">${t("Cost")}</th></tr></thead>
+      <div class="table-wrap"><table class="table compact"><thead><tr><th>${t("Used for")}</th><th class="num">${t("Requests")}</th><th class="num">${t("Tokens")}</th><th class="num">${t("Cost")}</th></tr></thead>
         <tbody>${rows(now.tasks, n => tasks[n] || t("Other"))}</tbody></table></div>
       ${before.length ? `<p class="small muted">${before.map(m => `${esc(name(m.month))}: ${tn("{n} request", "{n} requests", m.requests)}, ≈ ${usd(m.cost)}`).join(" · ")}</p>` : ""}
       <p class="hint">${t("Estimate at the public prices. On a free plan, such as Gemini's, you pay nothing.")} ${now.partial ? t("The price of some models is unknown.") : ""}</p></div></details>`;
@@ -76,7 +76,7 @@ export async function renderSettings(view) {
       }).join("")}</div>
     </div>
 
-    ${apiKeys().map(key => `<div class="card card-body stack" style="gap:12px">
+    ${apiKeys().map(key => `<div class="card card-body stack" id="key-${key.k}" style="gap:12px">
       <div class="row"><h3>${key.label}</h3>
         ${s[key.k].set ? `<span class="badge success"><span class="dot"></span>${t("Configured")} ${esc(s[key.k].hint)}</span>` : `<span class="badge warning"><span class="dot"></span>${t("Not configured")}</span>`}
         ${key.free ? `<span class="badge">${t("Free")}</span>` : ""}</div>

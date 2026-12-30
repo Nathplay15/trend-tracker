@@ -2,7 +2,7 @@
 import { api } from "../api.js";
 import { can, navigate, state } from "../app.js";
 import { locale, t, tn } from "../i18n.js";
-import { $, $$, ago, esc, fmt, FORMATS, icon, pfBadge } from "../ui.js";
+import { $, $$, ago, esc, fmt, FORMATS, icon, PLATFORMS, pfBadge, pfDot } from "../ui.js";
 import { openVideo } from "./explore.js";
 
 const pct = v => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(v || 0);
@@ -86,9 +86,9 @@ function renderCompare(platforms, chosen) {
   const rest = rows.filter(r => !r.own).map(r => r.per_week).sort((a, b) => a - b), n = v => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(v);
   const growth = g => g ? `<div class="small" style="color:var(--${g.rate < 0 ? "danger" : "success"})">${t("{rate} in {n} days", { rate: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" }).format(g.rate), n: g.days })}</div>` : "";
   $("#compare").innerHTML = `<h2>${t("Next to similar artists")}</h2>
-    ${rows.length ? `${names.length > 1 ? `<div class="chips">${names.map(k => `<button class="chip ${k === p ? "active" : ""}" data-p="${k}">${pfBadge(k)}</button>`).join("")}</div>` : ""}
+    ${rows.length ? `${names.length > 1 ? `<div class="chips">${names.map(k => `<button class="chip ${k === p ? "active" : ""}" data-p="${k}">${pfDot(k)}${PLATFORMS[k]?.label || esc(k)}</button>`).join("")}</div>` : ""}
       ${me && rest.length > 1 ? `<p>${t("Your artist posts {a} videos per week, the others {b}.", { a: `<strong>${n(me.per_week)}</strong>`, b: `<strong>${n(rest[Math.floor(rest.length / 2)])}</strong>` })}</p>` : ""}
-      <div class="card table-wrap"><table class="table"><thead><tr><th>${t("Artist")}</th><th class="num">${t("Usual views")}</th><th class="num">${t("Videos per week")}</th><th>${t("Best format")}</th><th class="num">${t("Followers")}</th></tr></thead>
+      <div class="card table-wrap"><table class="table compact"><thead><tr><th>${t("Artist")}</th><th class="num">${t("Usual views")}</th><th class="num">${t("Videos per week")}</th><th>${t("Best format")}</th><th class="num">${t("Followers")}</th></tr></thead>
         <tbody>${rows.map(r => `<tr ${r.own ? `style="background:var(--accent-soft)"` : ""}><td>${r.own ? `<strong>★ ${t("My artist")}</strong>` : esc(r.artist)}</td><td class="num">${fmt(r.reach)}</td><td class="num">${n(r.per_week)}</td>
           <td>${r.format ? esc(FORMATS[r.format] || r.format) : "—"}</td><td class="num">${r.followers ? fmt(r.followers) : "—"}${growth(r.growth)}</td></tr>`).join("")}</tbody></table></div>
       <p class="hint">${t("The followed artists of the watch, over the last 4 weeks, among the videos collected. Some platforms do not give the followers.")}</p>`
@@ -111,8 +111,8 @@ export async function renderResults(view, params) {
       : `<div class="kpis">${kpi(t("Inspired by an idea"), r.inspired)}${kpi(t("Other videos"), r.others)}</div>
         ${enough ? "" : `<p class="hint">${t("With fewer than 5 videos on each side, this comparison is only a hint. In the board, add the link of the published video to each idea.")}</p>`}
         ${r.formats.length ? `<section class="stack-sm"><h2>${t("What works for your artist")}</h2>
-          <div class="wgrid">${r.formats.map(f => `<div class="card card-pad stack-sm"><strong>${esc(FORMATS[f.format] || f.format)}</strong>
-            <p><strong ${f.ratio >= 1.5 ? `style="color:var(--hot)"` : ""}>${t("{n}× the usual", { n: fmt(f.ratio) })}</strong> <span class="small muted">${tn("{n} video", "{n} videos", f.count)}</span></p></div>`).join("")}</div>
+          <div class="kpis">${r.formats.map(f => `<div class="card kpi"><span class="label">${esc(FORMATS[f.format] || f.format)}</span>
+            <span class="value" ${f.ratio >= 1.5 ? `style="color:var(--hot)"` : ""}>${t("{n}× the usual", { n: fmt(f.ratio) })}</span><span class="sub">${tn("{n} video", "{n} videos", f.count)}</span></div>`).join("")}</div>
           <p class="hint">${t("The AI ideas and shooting plans take these results into account, and published ideas adjust the ranking of the trends.")}</p></section>` : ""}
         ${r.items.length ? `<div class="card table-wrap"><table class="table"><thead><tr><th>${t("Video")}</th><th>${t("Platform")}</th><th class="num">${t("Views")}</th>
           <th class="num">${t("Against the usual")}</th><th>${t("Idea")}</th><th>${t("Published")}</th></tr></thead>

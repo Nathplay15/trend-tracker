@@ -17,6 +17,7 @@ them into video ideas for your artists.
 - **From your phone**: share a video link with the Telegram bot, it joins the watch.
 - **Why it works**: the AI looks at the first seconds of a video and reads its comments.
 - **Questions on Telegram**: ask the bot about the trends, or for ideas, and the AI answers from your data.
+- **Learns from your artist**: what worked for them guides the AI ideas and the ranking, next to similar artists.
 - **When to post**: best day, time and length per platform, when the difference is clear.
 - **Calendar and weekly report**: shooting and publishing dates, Chinese and Western holidays.
 - **AI of your choice** (optional): Claude, your ChatGPT plan without an API key, Ollama on your own server, OpenAI, Gemini, Mistral,
@@ -103,6 +104,8 @@ its port closed to the Internet.
   with a link. The AI answers from the videos, trends, dates and ideas of the watch, and links the videos it cites. In
   a group, start with `/ask` or reply to one of the bot's messages. It cannot change anything in the app. 30 questions
   a day by default (*API keys & sources*). Not available with a ChatGPT plan, which only serves its owner.
+- **Buttons**: under the videos of the recap, the alerts and the answers, tap a number, then 📌 to put the video on the
+  production board, or 👍 / 👎 to rate it. Members of the group only.
 - `/id` gives the ID of a chat, to paste in the watch.
 - Only one program can read a bot. If yours is used elsewhere, turn the option off in *API keys & sources*.
 - Telegram is blocked in mainland China: the team needs a VPN there. Everything else works without it.
@@ -113,6 +116,24 @@ The video is downloaded in low quality to a temporary folder, up to 7 pictures o
 sent to your AI with up to 50 comments, then it is deleted. Works for TikTok, YouTube and Bilibili; for the
 others, only the thumbnail and the caption are used. Choose a model that reads pictures (with Ollama, for
 example `qwen2.5vl`). Three videos are analysed per run by default: set it to *None* in the watch to save money.
+
+## Backup model and AI use
+
+*API keys & sources* > *AI* takes a **backup model** of the same provider: it answers when the first one is overloaded,
+has reached its limit or was retired. For Gemini, `gemini-3.8-flash` with `gemini-3.5-flash-lite` as the backup works
+well. Not available with Claude or a ChatGPT plan.
+
+*AI use* shows the requests, tokens and estimated cost of the month. The prices come from the public list of
+OpenRouter, which receives nothing about you or your requests. On a free plan, the real cost is zero.
+
+## My artist
+
+Add the artist's accounts to the watch, and the link of each published video to its idea on the board. From 5 videos
+that are at least 3 days old, the AI knows what worked best and least, compared with the artist's usual views. An idea
+that did well counts as two 👍 for the video that inspired it, and two 👎 when it did not.
+
+The comparison shows the followed artists over 4 weeks. TikTok profiles and Bilibili do not give the followers; the
+progression appears after about a week of runs.
 
 ## ChatGPT without an API key
 

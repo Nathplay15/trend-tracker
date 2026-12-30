@@ -17,7 +17,7 @@ from ..models import (
     DEFAULT_BLACKLIST, DEFAULT_CN_KEYWORDS, DEFAULT_HASHTAGS, DEFAULT_QUERIES, PLATFORMS, AppSettings, Brief, Creator, Favorite, FollowerCount,
     Idea, RunLog, TrendItem, User, VideoAnalysis, VideoFeedback, VideoSnapshot, Watch,
 )
-from .. import weekly
+from .. import ai, weekly
 from ..redact import redact
 from ..scheduler import is_running, next_run, run_in_background, schedule_watch, unschedule_watch
 from ..scraper import get_artists, get_own, platform_availability
@@ -166,6 +166,24 @@ def _apply(w: Watch, body: WatchIn):
                              "youtube": own["youtube"].strip(), "bilibili": own["bilibili"].strip()}, ensure_ascii=False)
     w.artists_json = json.dumps(artists, ensure_ascii=False)
     w.updated_at = datetime.utcnow()
+
+
+@router.get("/watches/{watch_id}/setup")
+def setup_steps(watch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """What is ready, for the getting started guide. Only yes or no: the settings stay with the admins."""
+    w = db.get(Watch, watch_id)
+    if not w:
+        raise HTTPException(404, "Watch not found")
+    s = db.get(AppSettings, 1)
+    return {
+        "description": len((w.description or "").strip()) >= 40,
+        "own": bool(get_own(w)),
+        "artists": len(get_artists(w)) >= 3,
+        "ai": ai.ready(s),
+        "bot": bool(s.telegram_bot_token),
+        "chat": bool((w.telegram_chat_id or "").strip()),
+        "run": w.last_run_at is not None,
+    }
 
 
 @router.post("/watches")

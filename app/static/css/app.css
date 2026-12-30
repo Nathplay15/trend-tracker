@@ -465,6 +465,26 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .callout.info { background: var(--accent-soft); color: var(--accent); }
 .callout a { color: inherit; text-decoration: underline; }
 
+/* ============ Compact tables: fit a phone without scrolling ============ */
+.table.compact th { white-space: normal; vertical-align: bottom; }
+.table.compact td { overflow-wrap: break-word; }
+@media (max-width: 640px) {
+  .table.compact th, .table.compact td { padding: 8px 6px; }
+  .table.compact { font-size: 12.5px; }
+  .table.compact th { font-size: 11px; }
+  .page [id^="s-"], .page [id^="key-"], #ai-card { scroll-margin-top: 72px; }
+}
+
+/* ============ Getting started ============ */
+.guide ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.guide li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+.guide li:first-child { border-top: 0; }
+.guide li.done strong { color: var(--text-3); font-weight: 500; }
+.guide-mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border); display: grid; place-items: center; }
+.guide .done .guide-mark { background: var(--success); border-color: var(--success); color: #fff; }
+.guide-bar { height: 6px; border-radius: 3px; background: var(--bg-subtle); overflow: hidden; }
+.guide-bar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+
 /* ============ Login ============ */
 .login {
   min-height: 100vh; display: grid; place-items: center; padding: 24px;

@@ -6,6 +6,7 @@ needs something from you.
 ## 1.2.0 - 2026-12-30
 
 ### New
+- Getting started guide on the home page of a watch: what is left to set up, and why, with a link to the right place.
 - Buttons under the videos sent on Telegram: put a video on the production board, or rate it, without opening the app.
 - The AI learns from the artist's own results: what worked, what did not, and which formats. Published ideas that did
   well (or badly) also adjust the ranking of the trends.

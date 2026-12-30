@@ -175,6 +175,12 @@ export function renderSidebar() {
 }
 
 // ---------- Router ----------
+// "#/watches/1?go=delivery": opens the page at the right place
+function showSection(params) {
+  const id = params.get("go");
+  if (id && /^[\w-]+$/.test(id)) document.getElementById(id)?.scrollIntoView({ block: "start" });
+}
+
 let routeToken = 0;
 
 async function route() {
@@ -199,9 +205,9 @@ async function route() {
     else if (path === "#/results") await renderResults(view, params);
     else if (path === "#/watches") await renderWatches(view);
     else if (path === "#/watches/new") await renderWatchEditor(view, null);
-    else if ((m = path.match(/^#\/watches\/(\d+)$/))) await renderWatchEditor(view, Number(m[1]));
+    else if ((m = path.match(/^#\/watches\/(\d+)$/))) await renderWatchEditor(view, Number(m[1])).then(() => showSection(params));
     else if (path === "#/admin/users" && can("admin")) await renderUsers(view);
-    else if (path === "#/admin/settings" && can("admin")) await renderSettings(view);
+    else if (path === "#/admin/settings" && can("admin")) await renderSettings(view).then(() => showSection(params));
     else if (path === "#/account") await renderAccount(view);
     else navigate("#/explore");
   } catch (e) {

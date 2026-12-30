@@ -35,6 +35,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
   }
   if (!favorites) setCurrentWatch(watchId);
   const watch = state.watches.find(w => w.id === watchId) || null;
+  const guided = favorites ? null : watch || (state.watches.length === 1 ? state.watches[0] : null);
   const f = readFilters(params);
   if (favorites) f.days = "0";
 
@@ -68,6 +69,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
 
     ${watch ? `<div id="run-banner"></div>` : ""}
     ${watch?.failing?.length ? `<div class="callout">${icon("alert")}<div>${t("No video from {platforms} for two runs in a row. Check the keys and the accounts, or the run log.", { platforms: watch.failing.map(p => PLATFORMS[p]?.label || p).join(", ") })}</div></div>` : ""}
+    ${guided && can("editor") ? `<div id="guide"></div>` : ""}
     ${watch ? kpisHtml(watch) : ""}
     ${watch ? `<div id="insights"></div>` : ""}
     ${!state.watches.length && !favorites ? noWatchHtml() : ""}
@@ -214,6 +216,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
     loadInsights(watch);
     if (watch.running) pollRun(watch, rerender, isCurrent);
   }
+  if (guided) loadGuide(guided);
 
   await load();
 }
@@ -472,6 +475,38 @@ async function loadAnalysis(box, video) {
     });
   };
   show();
+}
+
+// ---------- Getting started ----------
+async function loadGuide(watch) {
+  const box = $("#guide"), key = `tt_guide_${watch.id}`;
+  if (!box) return;
+  try { if (localStorage.getItem(key) === "hidden") return; } catch {}
+  let done;
+  try { done = await api(`/api/watches/${watch.id}/setup`); } catch { return; }
+  const page = go => `#/watches/${watch.id}?go=s-${go}`, admin = can("admin");
+  const steps = [
+    ["description", t("Describe your artist"), t("Style, voice, tracks to push: without it, the AI ideas stay general."), page("general")],
+    ["own", t("Add your artist's accounts"), t("To see what works for them, and to learn from it."), page("general")],
+    ["artists", t("Follow at least 3 similar artists"), t("Their videos and the use of their songs are the best source of ideas."), page("artists")],
+    ["run", t("Start the first run"), t("It collects the first videos, in 1 to 5 minutes."), "run"],
+    ["ai", t("Choose an AI"), t("For the video ideas, the shooting plans and the questions. Gemini has a free plan."), admin && "#/admin/settings?go=ai-card"],
+    ["bot", t("Connect the Telegram bot"), t("For the daily recap, the alerts and the questions from your phone."), admin && "#/admin/settings?go=key-telegram_bot_token"],
+    ["chat", t("Choose the Telegram group of this watch"), t("Add the bot to it, then write /id to get its number."), page("delivery")],
+  ];
+  const left = steps.filter(([k]) => !done[k]);
+  if (!left.length || !document.body.contains(box)) return;
+  const count = steps.length - left.length;
+  box.innerHTML = `<section class="card card-body stack guide" aria-label="${t("Getting started")}">
+    <div class="row"><h2>${t("Getting started")}</h2><span class="small muted">${t("{n} of {total}", { n: count, total: steps.length })}</span><span class="spacer"></span>
+      <button class="btn btn-ghost btn-sm" id="guide-hide">${t("Hide")}</button></div>
+    <div class="guide-bar"><span style="width:${count / steps.length * 100}%"></span></div>
+    <ul>${steps.map(([k, title, why, to]) => `<li class="${done[k] ? "done" : ""}"><span class="guide-mark">${done[k] ? icon("check", 14) : ""}</span>
+      <div><strong>${title}</strong>${done[k] ? "" : `<div class="small muted">${why}</div>`}</div>
+      ${done[k] ? "" : !to ? `<span class="small faint">${t("ask an admin")}</span>` : to === "run" ? `<button class="btn btn-sm" id="guide-run">${t("Run")}</button>` : `<a class="btn btn-sm" href="${to}">${t("Do it")}</a>`}</li>`).join("")}</ul>
+  </section>`;
+  $("#guide-hide").onclick = () => { try { localStorage.setItem(key, "hidden"); } catch {} box.innerHTML = ""; };
+  $("#guide-run")?.addEventListener("click", () => ($("#run-btn") ? $("#run-btn").click() : navigate(`#/explore?watch=${watch.id}`)));
 }
 
 // ---------- Brief / insights ----------
