@@ -80,8 +80,8 @@ function renderLogin() {
     try {
       const r = await api("/api/login", { method: "POST", body: { username: $("#lu").value.trim(), password: $("#lp").value } });
       setToken(r.access_token);
-      await await initI18n();
-boot();
+      await initI18n();
+      boot();
     } catch (err) {
       $("#login-err").textContent = err.message;
       $("#login-err").style.color = "var(--danger)";
@@ -156,7 +156,13 @@ export function renderSidebar() {
         </div>
         ${icon("more")}
       </div>
+      <a class="version faint small" href="https://github.com/Nathplay15/trend-tracker/releases" target="_blank" rel="noopener noreferrer">${state.version ? `v${esc(state.version)}` : ""}</a>
     </div>`;
+  if (!state.version) api("/api/health").then(h => {
+    state.version = h.version;
+    const link = $(".version");
+    if (link) link.textContent = `v${h.version}`;
+  }).catch(() => {});
   $("#user-chip").onclick = e => openMenu(e.currentTarget, [
     { label: t("My account"), icon: "user", onClick: () => navigate("#/account") },
     { label: document.documentElement.dataset.theme === "dark" ? t("Light theme") : t("Dark theme"),

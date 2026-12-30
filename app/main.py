@@ -9,6 +9,7 @@ from .migrations import migrate
 from .routes import board, insights, users, videos, watches
 from .thumbs import FOLDER as THUMBS
 from .scheduler import schedule_all, scheduler
+from .version import __version__
 
 migrate()
 
@@ -71,7 +72,7 @@ app.include_router(insights.router)
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "version": os.getenv("APP_VERSION", "dev")}
+    return {"ok": True, "version": __version__}
 
 
 @app.get("/")

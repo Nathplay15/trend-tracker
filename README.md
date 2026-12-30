@@ -115,6 +115,17 @@ GitHub runs them before publishing any image, and looks every week for known fla
 dependencies (pip-audit) and risky patterns in the code (CodeQL). The image is also rebuilt weekly,
 to keep yt-dlp up to date.
 
+## Versions
+
+The number is shown at the bottom of the menu; the changes are in [CHANGELOG.md](CHANGELOG.md). To
+publish a version, change `app/version.py`, add its section to the changelog, then:
+
+```bash
+git tag v1.2.3 && git push origin main v1.2.3
+```
+
+GitHub then publishes the `1.2.3` and `1.2` images and the release page.
+
 ## License
 
 [MIT](LICENSE). Independent project, not affiliated with the platforms mentioned. Users are

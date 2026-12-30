@@ -1,5 +1,5 @@
 # Tests the image, then publishes it to ghcr.io on every change to main.
-# A v1.2.3 git tag also publishes the :1.2.3 and :1.2 images.
+# A v1.2.3 git tag also publishes the :1.2.3 and :1.2 images, and the release page.
 name: Docker image
 
 on:
@@ -29,6 +29,12 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check that the tag matches the app's version
+        if: github.ref_type == 'tag'
+        run: |
+          grep -qxF "__version__ = \"${GITHUB_REF_NAME#v}\"" app/version.py
+          grep -q "^## ${GITHUB_REF_NAME#v} " CHANGELOG.md
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -90,3 +96,19 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
+
+  release:
+    needs: image
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Publish the release page from the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on=($2==v); next} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

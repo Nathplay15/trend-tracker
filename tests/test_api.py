@@ -11,6 +11,7 @@ import uvicorn
 from app import auth
 from app.database import SessionLocal
 from app.main import app
+from app.version import __version__
 from app.models import AppSettings, RunLog, TrendItem, VideoSnapshot, Watch
 
 ADMIN = ("admin", "admin-test-password")
@@ -170,7 +171,9 @@ class ApiTest(ApiCase):
         self.assertIn("script-src 'self'", page.headers["Content-Security-Policy"])
         self.assertEqual(page.headers["X-Content-Type-Options"], "nosniff")
         self.assertNotIn("<script>", page.text)  # inline scripts would be blocked
-        self.assertEqual(self.call("GET", "/api/health").headers["Cache-Control"], "no-store")
+        health = self.call("GET", "/api/health")
+        self.assertEqual(health.headers["Cache-Control"], "no-store")
+        self.assertEqual(health.json()["version"], __version__)
         self.assertEqual(self.call("GET", "/openapi.json").status_code, 404)
 
     # ---------- watches and videos ----------

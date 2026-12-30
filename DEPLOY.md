@@ -10,7 +10,7 @@ Image: `ghcr.io/nathplay15/trend-tracker` (PC and 64-bit Raspberry Pi)
 
 | Tag | Content |
 |---|---|
-| `latest` | Latest version of `main` |
+| `latest` | Latest state of `main` (the number is shown at the bottom of the menu) |
 | `1.2.3`, `1.2` | Version published with a `v1.2.3` git tag |
 | `a1b2c3d` | A specific commit, handy to roll back |
 

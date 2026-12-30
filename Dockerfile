@@ -9,8 +9,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     TZ=Europe/Paris \
-    DATA_DIR=/app/data \
-    APP_VERSION=${VERSION}
+    DATA_DIR=/app/data
 
 WORKDIR /app
 
