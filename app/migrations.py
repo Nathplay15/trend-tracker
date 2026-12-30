@@ -6,6 +6,7 @@ from sqlalchemy import inspect, text
 from .auth import get_password_hash, initial_admin_password
 from .database import Base, SessionLocal, engine
 from .models import DEFAULT_BLACKLIST, DEFAULT_HASHTAGS, DEFAULT_QUERIES, AppSettings, User, Watch
+from .redact import redact
 
 # Wrong handles inherited from the very first version (e.g. "chrisjamesmusic" is another
 # Chris James, a country singer from Maine): replaced with the known correct accounts.
@@ -164,10 +165,9 @@ def migrate():
             ), {"u": admin.id, "t": True})
             db.execute(text("UPDATE trend_items SET starred = :f"), {"f": False})
         # Older versions could write API keys to the logs
-        import re
-        secret = re.compile(r"((?:key|token|access_token)=)[^&\s\"'>]+", re.I)
-        for rid, log in db.execute(text("SELECT id, log FROM run_logs WHERE log LIKE '%key=%' OR log LIKE '%token=%'")).all():
-            db.execute(text("UPDATE run_logs SET log = :l WHERE id = :i"), {"l": secret.sub(r"\1***", log), "i": rid})
+        rows = db.execute(text("SELECT id, log FROM run_logs WHERE log LIKE '%key=%' OR log LIKE '%token=%' OR log LIKE '%/bot%'"))
+        for rid, log in rows.all():
+            db.execute(text("UPDATE run_logs SET log = :l WHERE id = :i"), {"l": redact(log), "i": rid})
         db.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_trend_watch_url ON trend_items (watch_id, url)"))
         db.commit()
     finally:

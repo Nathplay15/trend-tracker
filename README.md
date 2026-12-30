@@ -82,6 +82,17 @@ English is the source language and the English text is the key. To fix a transla
 `app/static/i18n/<language>.json`. To add a language, copy one of these files, then declare it in
 `app/static/js/i18n.js`, `app/i18n.py` and the `language` field of `app/routes/watches.py`.
 
+## Development and tests
+
+```bash
+docker build -t trend-tracker:test .
+docker run --rm -v "$PWD/tests:/app/tests:ro" trend-tracker:test python -m unittest discover -t . tests
+```
+
+GitHub runs them before publishing any image, and looks every week for known flaws in the
+dependencies (pip-audit) and risky patterns in the code (CodeQL). The image is also rebuilt weekly,
+to keep yt-dlp up to date.
+
 ## License
 
 [MIT](LICENSE). Independent project, not affiliated with the platforms mentioned. Users are

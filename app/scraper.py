@@ -198,7 +198,8 @@ def filter_and_score(raw: list[dict], watch: Watch, log) -> list[dict]:
     # comes up when searching for their song
     by_url: dict[str, dict] = {}
     for it in raw:
-        by_url.setdefault(it["url"], it)
+        if str(it["url"]).startswith(("https://", "http://")):
+            by_url.setdefault(it["url"], it)
     unique = list(by_url.values())
     add_relative_to_creator(unique)
 

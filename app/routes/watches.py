@@ -14,6 +14,7 @@ from ..database import get_db
 from ..growth import RISING_WINDOW
 from ..i18n import tr
 from ..models import PLATFORMS, AppSettings, Brief, Favorite, RunLog, TrendItem, User, VideoSnapshot, Watch
+from ..redact import redact
 from ..scheduler import is_running, next_run, run_in_background, schedule_watch, unschedule_watch
 from ..scraper import get_artists, platform_availability
 from ..telegram_bot import send_message
@@ -210,7 +211,7 @@ def run_now(watch_id: int, telegram: bool = True, user: User = Depends(require_r
 
 @router.get("/watches/{watch_id}/runs")
 def runs(watch_id: int, limit: int = 10, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(RunLog).filter(RunLog.watch_id == watch_id, RunLog.kind == "run").order_by(RunLog.id.desc()).limit(min(limit, 50))
+    rows = db.query(RunLog).filter(RunLog.watch_id == watch_id, RunLog.kind == "run").order_by(RunLog.id.desc()).limit(min(max(limit, 1), 50))
     return {
         "running": is_running(watch_id),
         "runs": [{"id": r.id, "status": r.status, "started_at": r.started_at, "finished_at": r.finished_at,
@@ -230,5 +231,5 @@ def test_telegram(watch_id: int, user: User = Depends(require_role("editor")), d
         send_message(s.telegram_bot_token, w.telegram_chat_id,
                      tr(w.language, "🤖 <b>Test successful</b>\nThe watch “{name}” will send its recaps here.", name=escape(w.name)))
     except Exception as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, redact(e))
     return {"message": "Test message sent"}

@@ -4,9 +4,9 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+import jwt
 from fastapi import Depends, HTTPException, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
@@ -22,10 +22,14 @@ def _load_secret() -> str:
         return env
     path = os.path.join(DATA_DIR, ".jwt_secret")
     if os.path.exists(path):
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass  # file owned by another user
         with open(path) as f:
             return f.read().strip()
     value = secrets.token_urlsafe(48)
-    with open(path, "w") as f:
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(value)
     return value
 
@@ -54,6 +58,15 @@ KNOWN_PASSWORDS = ("admin123", "change_moi")
 
 def uses_known_password(user: User) -> bool:
     return any(verify_password(p, user.hashed_password) for p in KNOWN_PASSWORDS)
+
+
+# Checked when the username does not exist, so that response times do not reveal valid names
+_DUMMY_HASH = pwd_context.hash(secrets.token_urlsafe(16))
+
+
+def verify_login(user: User | None, password: str) -> bool:
+    ok = verify_password(password, user.hashed_password if user else _DUMMY_HASH)
+    return bool(user and user.is_active and ok)
 
 
 def validate_password(pwd: str):
@@ -113,22 +126,25 @@ def require_role(role: str):
 _attempts: dict[str, list[float]] = {}
 _lock = threading.Lock()
 MAX_ATTEMPTS, WINDOW_S = 8, 600
+MAX_ATTEMPTS_IP = 40  # all usernames together, against password spraying
 
 
-def check_login_rate(key: str):
+def check_login_rate(ip: str, username: str):
     now = time.time()
     with _lock:
-        hits = [t for t in _attempts.get(key, []) if now - t < WINDOW_S]
-        _attempts[key] = hits
-        if len(hits) >= MAX_ATTEMPTS:
-            raise HTTPException(429, "Too many attempts, try again in a few minutes")
+        for key in [k for k, hits in _attempts.items() if now - hits[-1] >= WINDOW_S]:
+            del _attempts[key]
+        for key, limit in ((f"{ip}:{username.lower()}", MAX_ATTEMPTS), (ip, MAX_ATTEMPTS_IP)):
+            if sum(now - t < WINDOW_S for t in _attempts.get(key, [])) >= limit:
+                raise HTTPException(429, "Too many attempts, try again in a few minutes")
 
 
-def record_failed_login(key: str):
+def record_failed_login(ip: str, username: str):
     with _lock:
-        _attempts.setdefault(key, []).append(time.time())
+        for key in (f"{ip}:{username.lower()}", ip):
+            _attempts.setdefault(key, []).append(time.time())
 
 
-def clear_login_attempts(key: str):
+def clear_login_attempts(ip: str, username: str):
     with _lock:
-        _attempts.pop(key, None)
+        _attempts.pop(f"{ip}:{username.lower()}", None)

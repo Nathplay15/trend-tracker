@@ -1,4 +1,4 @@
-"""Take-off detection rules. Run: python -m unittest discover tests"""
+"""Take-off detection rules."""
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace as Snap

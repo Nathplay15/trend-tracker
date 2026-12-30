@@ -2,13 +2,13 @@ import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..auth import (
     check_login_rate, clear_login_attempts, create_access_token, get_current_user, get_password_hash,
     record_failed_login, require_role, uses_known_password, validate_password,
-    verify_password,
+    verify_login, verify_password,
 )
 from ..database import get_db
 from ..models import ROLES, AppSettings, User
@@ -25,7 +25,7 @@ def user_dict(u: User) -> dict:
 
 
 def _check_username(db: Session, username: str, exclude_id: int | None = None):
-    if not USERNAME_RE.match(username or ""):
+    if not USERNAME_RE.fullmatch(username or ""):
         raise HTTPException(400, "Username: 3 to 32 characters, letters, digits, . _ -")
     q = db.query(User).filter(User.username == username)
     if exclude_id:
@@ -36,19 +36,19 @@ def _check_username(db: Session, username: str, exclude_id: int | None = None):
 
 # ---------- Auth ----------
 class LoginReq(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=256)
 
 
 @router.post("/login")
 def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
-    key = f"{request.client.host if request.client else '?'}:{req.username.lower()}"
-    check_login_rate(key)
+    ip = request.client.host if request.client else "?"
+    check_login_rate(ip, req.username)
     user = db.query(User).filter(User.username == req.username).first()
-    if not user or not user.is_active or not verify_password(req.password, user.hashed_password):
-        record_failed_login(key)
+    if not verify_login(user, req.password):
+        record_failed_login(ip, req.username)
         raise HTTPException(400, "Incorrect username or password")
-    clear_login_attempts(key)
+    clear_login_attempts(ip, req.username)
     user.last_login_at = datetime.utcnow()
     db.commit()
     return {"access_token": create_access_token(user), "user": user_dict(user)}
@@ -64,8 +64,8 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 class MeUpdate(BaseModel):
     username: str | None = None
     display_name: str | None = None
-    current_password: str | None = None
-    new_password: str | None = None
+    current_password: str | None = Field(None, max_length=256)
+    new_password: str | None = Field(None, max_length=256)
 
 
 @router.patch("/me")
@@ -91,7 +91,7 @@ def update_me(body: MeUpdate, user: User = Depends(get_current_user), db: Sessio
 class UserCreate(BaseModel):
     username: str
     display_name: str = ""
-    password: str
+    password: str = Field(max_length=256)
     role: str = "viewer"
 
 
@@ -100,7 +100,7 @@ class UserUpdate(BaseModel):
     display_name: str | None = None
     role: str | None = None
     is_active: bool | None = None
-    password: str | None = None
+    password: str | None = Field(None, max_length=256)
 
 
 @router.get("/users")

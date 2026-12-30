@@ -8,6 +8,8 @@ services:
     container_name: trend-tracker
     restart: unless-stopped
     pull_policy: always
+    security_opt:
+      - no-new-privileges:true
     ports:
       # SERVER_PORT:8000 — change the left number if it is already taken
       - "8787:8000"

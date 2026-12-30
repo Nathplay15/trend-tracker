@@ -194,11 +194,16 @@ async function route() {
     if (e.status === 401) return;
     view.innerHTML = `<div class="page"><div class="card empty"><div class="icon">${icon("alert", 20)}</div>
       <h2>${t("This page could not be loaded")}</h2><p class="muted">${esc(e.message)}</p>
-      <button class="btn" onclick="location.reload()">${t("Reload")}</button></div></div>`;
+      <button class="btn" data-reload>${t("Reload")}</button></div></div>`;
   }
 }
 
 window.addEventListener("hashchange", route);
+// Inline handlers are blocked by the content security policy: everything goes through here
+document.addEventListener("error", e => {
+  if (e.target.matches?.("img[data-img]")) e.target.style.visibility = "hidden";  // expired thumbnail
+}, true);
+document.addEventListener("click", e => { if (e.target.closest?.("[data-reload]")) location.reload(); });
 
 export async function reloadMe() {
   state.me = await api("/api/me");

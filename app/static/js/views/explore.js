@@ -276,7 +276,7 @@ function cardHtml(i) {
   return `<article class="vcard" data-open="${i.id}" tabindex="0" aria-label="${esc(i.artist)} — ${esc(i.title)}">
     <div class="vthumb pf-${esc(i.platform)}">
       <div class="ph">${esc(PLATFORMS[i.platform]?.label || "")}</div>
-      ${i.thumbnail ? `<img src="${esc(i.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+      ${i.thumbnail ? `<img src="${esc(i.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-img>` : ""}
       <span class="tl ov-badge">${pfDot(i.platform)}${esc(PLATFORMS[i.platform]?.label || i.platform)}</span>
       <span class="tr score-badge ${hot ? "hot" : ""}" title="${t("Outperformance score")}">${(i.score || 0).toFixed(1)}</span>
       ${i.rising ? riseBadge(i) : ""}
@@ -300,7 +300,7 @@ function listHtml(items, showWatch) {
     <thead><tr><th></th><th>${t("Video")}</th><th>${t("Platform")}</th><th>${t("Type")}</th>${showWatch ? `<th>${t("Watch")}</th>` : ""}
       <th class="num">${t("Score")}</th><th class="num">${t("Views")}</th><th class="num">${t("Views/day")}</th><th class="num">${t("Likes")}</th><th>${t("Perf.")}</th><th>${t("Published")}</th><th></th></tr></thead>
     <tbody>${items.map(i => `<tr data-open="${i.id}" tabindex="0">
-      <td>${i.thumbnail ? `<img class="mini" src="${esc(i.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="mini"></div>`}</td>
+      <td>${i.thumbnail ? `<img class="mini" src="${esc(i.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-img>` : `<div class="mini"></div>`}</td>
       <td style="max-width:340px"><div class="truncate" style="font-weight:600">${esc(i.artist)}</div><div class="truncate muted small">${esc(i.title)}</div></td>
       <td>${pfBadge(i.platform)}</td>
       <td class="small muted nowrap">${esc(SOURCES[i.source]?.short || "")}</td>

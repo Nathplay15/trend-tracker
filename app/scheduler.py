@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import threading
 import traceback
 from datetime import datetime, timedelta
@@ -11,13 +10,12 @@ from .ai_brief import generate_brief
 from .database import SessionLocal
 from .growth import record
 from .models import AppSettings, Brief, RunLog, TrendItem, VideoSnapshot, Watch
+from .redact import redact
 from .scoring import compute_score, trending_sounds
 from .scraper import collect, collect_light, filter_and_score, pick_digest
 from .telegram_bot import send_alert, send_digest
 
 TZ = os.getenv("TZ", "Europe/Paris")
-# HTTP errors sometimes contain the API key in the URL: never in the visible logs
-_SECRET_RE = re.compile(r"((?:key|token|access_token)=)[^&\s\"'>]+", re.I)
 scheduler = BackgroundScheduler(timezone=TZ)
 
 # One run at a time (API quotas + load), but we know which ones are waiting
@@ -42,7 +40,13 @@ def running_ids() -> list[int]:
         return sorted(_active)
 
 
+def _web_url(url) -> str:
+    """Collected links end up in the page: keep only real web addresses."""
+    return url if str(url or "").startswith(("https://", "http://")) else ""
+
+
 def _upsert(db, watch_id: int, d: dict) -> TrendItem:
+    d["thumbnail"] = _web_url(d.get("thumbnail"))
     item = db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.url == d["url"]).first()
     if item:
         for k in UPDATABLE:
@@ -74,7 +78,7 @@ def _guarded(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
 
 def _logger(db, run: RunLog):
     def log(msg: str):
-        msg = _SECRET_RE.sub(r"\1***", str(msg))
+        msg = redact(msg)  # HTTP errors sometimes contain a key in the URL
         if len(msg) > 600:
             msg = msg[:600] + "…"
         line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"

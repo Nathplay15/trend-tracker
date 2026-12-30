@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -20,25 +21,47 @@ class FreshStaticFiles(StaticFiles):
         return response
 
 
-app = FastAPI(title="Trend Tracker", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    schedule_all()
+    if not scheduler.running:
+        scheduler.start()
+    yield
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+
+
+app = FastAPI(title="Trend Tracker", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+PLAYERS = ("https://www.youtube.com https://www.tiktok.com https://www.instagram.com "
+           "https://player.bilibili.com https://open.douyin.com")
+SECURITY_HEADERS = {
+    # Only the app's own scripts can run, even if a hostile caption slipped into a page
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; "
+        f"connect-src 'self'; frame-src {PLAYERS}; object-src 'none'; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
 app.include_router(users.router)
 app.include_router(watches.router)
 app.include_router(videos.router)
-
-
-@app.on_event("startup")
-def startup():
-    schedule_all()
-    if not scheduler.running:
-        scheduler.start()
-
-
-@app.on_event("shutdown")
-def shutdown():
-    if scheduler.running:
-        scheduler.shutdown(wait=False)
 
 
 @app.get("/api/health")
