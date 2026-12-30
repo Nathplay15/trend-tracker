@@ -85,24 +85,48 @@ def _claude(settings, system: str, prompt: str, images) -> str:
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
+def _request(settings, method: str, path: str, timeout: int, **kw) -> requests.Response:
+    try:
+        r = requests.request(method, _url(settings, path), headers=_headers(settings), timeout=timeout, **kw)
+    except requests.Timeout:
+        raise AIError("The AI server took too long to answer") from None
+    except (requests.exceptions.InvalidHeader, UnicodeError):
+        raise AIError("The API key is not valid: copy it again") from None
+    except requests.RequestException as e:
+        if "NameResolution" in str(e) or "name resolution" in str(e):
+            raise AIError("The name of the AI server was not found: check the address, and the internet access of Trend Tracker") from None
+        raise AIError("The AI server cannot be reached") from None
+    if r.status_code < 400:
+        return r
+    detail = _detail(r)
+    # Google answers 400 to a wrong key
+    if r.status_code == 401 or (r.status_code == 400 and re.search(r"api.?key", detail, re.I)):
+        raise AIError("The API key is not valid: copy it again")
+    error = AIError(f"AI server HTTP {r.status_code}: {detail[:200]}")
+    # Ollama answers 500 when a model cannot read pictures
+    error.refused_input = r.status_code in (400, 404, 415, 422, 500)
+    raise error
+
+
+def _detail(r: requests.Response) -> str:
+    """The explanation of an error, whatever the server puts around it."""
+    try:
+        body = r.json()
+        body = body[0] if isinstance(body, list) else body  # Google
+        error = body["error"]
+        return str(error["message"] if isinstance(error, dict) else error)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return r.text
+
+
 def _openai(settings, system: str, prompt: str, images) -> str:
     content = prompt if not images else [
         *({"type": "image_url", "image_url": {"url": _data_url(i)}} for i in images),
         {"type": "text", "text": prompt}]
-    try:
-        r = requests.post(_url(settings, "/chat/completions"), headers=_headers(settings), timeout=TIMEOUT_S, json={
-            "model": settings.ai_model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
-        })
-    except requests.Timeout:
-        raise AIError("The AI server took too long to answer") from None
-    except requests.RequestException:
-        raise AIError("The AI server cannot be reached") from None
-    if r.status_code >= 400:
-        error = AIError(f"AI server HTTP {r.status_code}: {r.text[:200]}")
-        # Ollama answers 500 when a model cannot read pictures
-        error.refused_input = r.status_code in (400, 404, 415, 422, 500)
-        raise error
+    r = _request(settings, "POST", "/chat/completions", TIMEOUT_S, json={
+        "model": settings.ai_model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
+    })
     try:
         return r.json()["choices"][0]["message"]["content"] or ""
     except (ValueError, KeyError, IndexError, TypeError):
@@ -122,12 +146,9 @@ def models(settings) -> list[str]:
     """Models offered by an OpenAI-compatible server (for Ollama: the installed ones)."""
     if settings.ai_provider == "chatgpt":
         return chatgpt.models()
+    r = _request(settings, "GET", "/models", 20)
     try:
-        r = requests.get(_url(settings, "/models"), headers=_headers(settings), timeout=15)
-        r.raise_for_status()
         return sorted(m["id"].removeprefix("models/") for m in r.json()["data"])
-    except requests.RequestException:
-        raise AIError("The AI server cannot be reached") from None
     except (ValueError, KeyError, TypeError):
         raise AIError("Unexpected answer from the AI server") from None
 

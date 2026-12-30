@@ -61,7 +61,7 @@ export async function renderSettings(view) {
         ${key.free ? `<span class="badge">${t("Free")}</span>` : ""}</div>
       <p class="muted small">${key.help}</p>
       <div class="row">
-        <input class="input" type="password" data-key="${key.k}" placeholder="${s[key.k].set ? t("Paste a new value to replace it") : key.ph}" autocomplete="off" spellcheck="false">
+        <input class="input" type="password" data-key="${key.k}" placeholder="${s[key.k].set ? t("Paste a new value to replace it") : key.ph}" autocomplete="new-password" spellcheck="false">
         <button class="btn" data-save="${key.k}">${t("Save")}</button>
         ${s[key.k].set ? `<button class="btn btn-ghost btn-danger" data-clear="${key.k}">${t("Remove")}</button>` : ""}
       </div>
@@ -85,7 +85,7 @@ export async function renderSettings(view) {
       <p class="muted small">${t("Reads the Reels, views and followers of the followed artists without Apify. You need an Instagram professional account linked to a Facebook Page, and a token with instagram_basic, instagram_manage_insights and pages_read_engagement. {link}", { link: link("https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery", t("Guide")) })}</p>
       <div class="grid-2">
         <div class="field"><label for="ig-id">${t("Your Instagram account ID (number)")}</label><input class="input" id="ig-id" inputmode="numeric" value="${esc(s.instagram_user_id)}" placeholder="17841400000000000"></div>
-        <div class="field"><label for="ig-token">${t("Access token")}</label><input class="input" type="password" id="ig-token" autocomplete="off" placeholder="${s.instagram_token.set ? t("Paste a new value to replace it") : "EAAB…"}"></div></div>
+        <div class="field"><label for="ig-token">${t("Access token")}</label><input class="input" type="password" id="ig-token" autocomplete="new-password" placeholder="${s.instagram_token.set ? t("Paste a new value to replace it") : "EAAB…"}"></div></div>
       <div class="row"><button class="btn" id="ig-save">${t("Save")}</button>${s.instagram_token.set ? `<button class="btn btn-ghost btn-danger" data-clear="instagram_token">${t("Remove")}</button>` : ""}</div>
     </div>
 
@@ -95,7 +95,7 @@ export async function renderSettings(view) {
       <div class="grid-2">
         <div class="field"><label for="ai-prov">${t("Provider")}</label><select class="select" id="ai-prov">
           ${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join("")}<option value="custom">${t("Other (OpenAI-compatible)")}</option></select></div>
-        <div class="field" data-key-field><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="off"></div>
+        <div class="field" data-key-field><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="new-password"></div>
         <div class="field" data-compat><label for="ai-url">${t("Server address")}</label><input class="input" id="ai-url" type="url" value="${esc(s.ai_base_url)}"></div>
         <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" list="ai-models" value="${esc(s.ai_model)}"><datalist id="ai-models"></datalist></div></div>
       <div class="stack" style="gap:12px" id="gpt" hidden>
@@ -108,7 +108,7 @@ export async function renderSettings(view) {
           <p><strong>1.</strong> <a class="btn" id="gpt-link" target="_blank" rel="noopener noreferrer">${icon("external")} ${t("Open the ChatGPT sign-in page")}</a></p>
           <p class="small"><strong>2.</strong> ${t("Sign in and accept. The browser then shows a page that does not open (127.0.0.1): this is normal.")}</p>
           <div class="field"><label for="gpt-address"><strong>3.</strong> ${t("Copy the whole address of that page and paste it here")}</label>
-            <input class="input" id="gpt-address" type="password" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:51455/auth/callback?code=…"></div>
+            <input class="input" id="gpt-address" type="password" autocomplete="new-password" spellcheck="false" placeholder="http://127.0.0.1:51455/auth/callback?code=…"></div>
           <div><button class="btn btn-primary" id="gpt-finish">${t("Connect")}</button></div>
         </div>`}
       </div>

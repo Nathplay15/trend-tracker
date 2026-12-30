@@ -31,7 +31,7 @@ export async function initI18n() {
   const wanted = preferred();
   if (wanted !== "en") {
     try {
-      const res = await fetch(`/static/i18n/${wanted}.json`, { cache: "no-cache" });
+      const res = await fetch(new URL(`../i18n/${wanted}.json`, import.meta.url), { cache: "no-cache" });
       if (res.ok) {
         catalog = await res.json();
         lang = wanted;

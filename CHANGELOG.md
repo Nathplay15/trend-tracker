@@ -3,6 +3,14 @@
 Versions follow `MAJOR.MINOR.PATCH`: PATCH for fixes, MINOR for new features, MAJOR when an update
 needs something from you.
 
+## 1.1.1 - 2026-12-30
+
+### Fixed
+- On a phone, the account menu (sign out, language, theme) opened behind the sidebar.
+- A wrong AI key (Gemini and others) is now reported as such, not as a server that cannot be reached.
+- After an update, a browser can no longer show the previous interface.
+- Browsers no longer fill the key fields with a saved password.
+
 ## 1.1.0 - 2026-12-30
 
 ### New

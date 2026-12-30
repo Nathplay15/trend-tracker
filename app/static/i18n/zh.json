@@ -537,6 +537,8 @@
   "The AI returned an empty answer": "AI 返回了空回答",
   "The AI declined to answer": "AI 拒绝回答",
   "The AI server took too long to answer": "AI 服务器响应超时",
+  "The API key is not valid: copy it again": "API 密钥无效：请重新复制",
+  "The name of the AI server was not found: check the address, and the internet access of Trend Tracker": "找不到 AI 服务器的域名：请检查地址以及 Trend Tracker 的网络连接",
   "The AI server cannot be reached": "无法连接 AI 服务器",
   "Unexpected answer from the AI server": "AI 服务器返回了意外的回答",
   "This sign-in has expired: start again": "本次登录已过期，请重新开始",

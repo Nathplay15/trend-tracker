@@ -2,7 +2,7 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .migrations import migrate
@@ -63,7 +63,11 @@ async def security_headers(request, call_next):
 
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
+# The version in the address: a browser or a proxy can never show the interface of an older version
+app.mount(f"/static/{__version__}", FreshStaticFiles(directory=STATIC), name="static_version")
 app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
+with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as page:
+    INDEX = page.read().replace('"/static/', f'"/static/{__version__}/')
 os.makedirs(THUMBS, exist_ok=True)
 app.mount("/thumbs", StaticFiles(directory=THUMBS), name="thumbs")  # random names, never listed
 app.include_router(users.router)
@@ -80,4 +84,4 @@ def health():
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(INDEX, headers={"Cache-Control": "no-cache"})

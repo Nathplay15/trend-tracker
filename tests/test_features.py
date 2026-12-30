@@ -15,6 +15,8 @@ from app.database import SessionLocal
 from app.migrations import migrate
 from app.models import AppSettings, ChartEntry, Idea, TrendItem, Watch
 from app.sources import by_link, instagram_graph
+import requests
+
 from tests.test_api import ApiCase
 
 
@@ -74,6 +76,21 @@ class AI(WithFakeAI, unittest.TestCase):
     def test_errors_are_clear(self):
         with self.assertRaisesRegex(ai.AIError, "cannot be reached"):
             ai.complete(settings(ai_base_url="http://127.0.0.1:9/v1", ai_api_key="hidden"), "", "")
+        self.assertFalse(ai.ready(settings(ai_model="")))
+
+    def test_error_messages(self):
+        def reply(status, data):
+            r = requests.Response()
+            r.status_code, r._content = status, json.dumps(data).encode()
+            return r
+        google = [{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]
+        for answer, message in ((reply(400, google), "key is not valid"), (reply(401, {"error": "no"}), "key is not valid"),
+                                (reply(404, {"error": {"message": "unknown model"}}), "HTTP 404: unknown model$"),
+                                (requests.Timeout(), "too long"), (requests.ConnectionError("Temporary failure in name resolution"), "not found"),
+                                (requests.exceptions.InvalidHeader(), "key is not valid")):
+            for ask in (lambda: ai.models(settings()), lambda: ai.complete(settings(), "", "hi")):
+                with mock.patch.object(ai.requests, "request", side_effect=[answer]), self.assertRaisesRegex(ai.AIError, message):
+                    ask()
         self.assertFalse(ai.ready(settings(ai_model="")))
         self.assertFalse(ai.ready(settings(ai_provider="anthropic")))
 

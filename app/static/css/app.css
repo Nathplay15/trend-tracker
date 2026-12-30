@@ -216,7 +216,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 /* ============ Layout ============ */
 .shell { display: flex; min-height: 100vh; }
 .sidebar {
-  position: sticky; top: 0; height: 100vh; width: var(--sidebar-w); flex: none;
+  position: sticky; top: 0; height: 100vh; height: 100dvh; width: var(--sidebar-w); flex: none;
   display: flex; flex-direction: column; gap: 4px;
   padding: 14px 12px;
   background: var(--bg-elev); border-right: 1px solid var(--border);
@@ -257,7 +257,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 
 /* ============ Menu / popover ============ */
 .menu {
-  position: fixed; z-index: 60; min-width: 200px; padding: 6px;
+  position: fixed; z-index: 75; min-width: 200px; padding: 6px;
   background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
 }

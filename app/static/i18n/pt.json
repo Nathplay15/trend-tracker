@@ -537,6 +537,8 @@
   "The AI returned an empty answer": "A IA devolveu uma resposta vazia",
   "The AI declined to answer": "A IA se recusou a responder",
   "The AI server took too long to answer": "O servidor de IA demorou demais para responder",
+  "The API key is not valid: copy it again": "A chave de API não é válida: copie de novo",
+  "The name of the AI server was not found: check the address, and the internet access of Trend Tracker": "O nome do servidor de IA não foi encontrado: verifique o endereço e o acesso à internet do Trend Tracker",
   "The AI server cannot be reached": "Não foi possível acessar o servidor de IA",
   "Unexpected answer from the AI server": "Resposta inesperada do servidor de IA",
   "This sign-in has expired: start again": "Este login expirou: comece de novo",

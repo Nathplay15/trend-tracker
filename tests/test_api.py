@@ -246,5 +246,15 @@ class ApiTest(ApiCase):
                 db.commit()
 
 
+class Page(ApiCase):
+    def test_versioned_files(self):
+        """An update changes the address of every script: no old copy can be used."""
+        from app.version import __version__
+        page = requests.get(self.base + "/", timeout=10).text
+        self.assertNotIn('"/static/js', page)
+        for name in ("js/app.js", "css/app.css", "i18n/fr.json"):
+            self.assertEqual(requests.get(f"{self.base}/static/{__version__}/{name}", timeout=10).status_code, 200)
+
+
 if __name__ == "__main__":
     unittest.main()
