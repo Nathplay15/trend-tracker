@@ -84,7 +84,7 @@ class AI(WithFakeAI, unittest.TestCase):
             r.status_code, r._content = status, json.dumps(data).encode()
             return r
         google = [{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]
-        for answer, message in ((reply(400, google), "key is not valid"), (reply(401, {"error": "no"}), "key is not valid"),
+        for answer, message in ((reply(400, google), "key is not valid"), (reply(400, [{"error": {"message": "Invalid Auth key."}}]), "key is not valid"), (reply(401, {"error": "no"}), "key is not valid"),
                                 (reply(404, {"error": {"message": "unknown model"}}), "HTTP 404: unknown model$"),
                                 (requests.Timeout(), "too long"), (requests.ConnectionError("Temporary failure in name resolution"), "not found"),
                                 (requests.exceptions.InvalidHeader(), "key is not valid")):

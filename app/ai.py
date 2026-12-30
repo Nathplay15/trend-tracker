@@ -100,7 +100,7 @@ def _request(settings, method: str, path: str, timeout: int, **kw) -> requests.R
         return r
     detail = _detail(r)
     # Google answers 400 to a wrong key
-    if r.status_code == 401 or (r.status_code == 400 and re.search(r"api.?key", detail, re.I)):
+    if r.status_code == 401 or (r.status_code == 400 and re.search(r"(api|auth).?key", detail, re.I)):
         raise AIError("The API key is not valid: copy it again")
     error = AIError(f"AI server HTTP {r.status_code}: {detail[:200]}")
     # Ollama answers 500 when a model cannot read pictures
