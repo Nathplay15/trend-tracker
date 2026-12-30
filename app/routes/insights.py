@@ -6,12 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import charts, timing
+from .. import charts, results as own_results, timing
 from ..auth import get_current_user
 from ..database import get_db
 from ..formats import classify, gaps, radar
-from ..models import ChartEntry, Idea, TrendItem, User, Watch
-from ..scoring import reach_of
+from ..models import ChartEntry, TrendItem, User, Watch
 from ..scraper import get_own
 from .videos import item_dict
 
@@ -57,19 +56,21 @@ def format_radar(watch_id: int, user: User = Depends(get_current_user), db: Sess
 def results(watch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """The artist's videos: those inspired by an idea of the board against the others."""
     w = _watch(db, watch_id)
-    videos = db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.source == "own") \
-               .order_by(TrendItem.published_at.desc()).limit(200).all()
-    ideas = {i.result_url: i for i in db.query(Idea).filter(Idea.watch_id == watch_id, Idea.result_url != "")}
-    reach = {v.id: reach_of(v.views, v.likes, v.comments, v.shares, v.saves) for v in videos}
-    usual = {p: median(reach[v.id] for v in videos if v.platform == p) or 1 for p in {v.platform for v in videos}}
+    rows = own_results.own_videos(db, watch_id)
     items, groups = [], {True: [], False: []}
-    for v in videos:
-        idea, ratio = ideas.get(v.url), round(reach[v.id] / usual[v.platform], 2)
-        groups[idea is not None].append(ratio)
-        items.append({**item_dict(v), "ratio": ratio, "idea_id": idea.id if idea else None,
+    for r in rows:
+        idea = r["idea"]
+        groups[idea is not None].append(r["ratio"])
+        items.append({**item_dict(r["video"]), "ratio": r["ratio"], "idea_id": idea.id if idea else None,
                       "idea_title": idea.title if idea else None})
     return {
-        "configured": bool(get_own(w)), "items": items,
+        "configured": bool(get_own(w)), "items": items, "formats": own_results.by_format(own_results.settled(rows)),
         "inspired": {"count": len(groups[True]), "median": round(median(groups[True]), 2) if groups[True] else None},
         "others": {"count": len(groups[False]), "median": round(median(groups[False]), 2) if groups[False] else None},
     }
+
+
+@router.get("/watches/{watch_id}/compare")
+def compare(watch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The artist next to the followed ones, per platform."""
+    return own_results.compare(db, _watch(db, watch_id))

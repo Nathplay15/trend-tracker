@@ -6,6 +6,10 @@ needs something from you.
 ## 1.2.0 - 2026-12-30
 
 ### New
+- The AI learns from the artist's own results: what worked, what did not, and which formats. Published ideas that did
+  well (or badly) also adjust the ranking of the trends.
+- My artist: the formats that work for your artist, and a comparison with the followed artists (usual views, videos per
+  week, best format, followers and their progression).
 - Backup AI model: when the first one is overloaded or has reached its limit, the second one answers.
 - AI use of the month in the settings: requests, tokens and estimated cost, per model and per kind of work.
 - Ask the Telegram bot questions about the trends, the plans or a video: the AI answers from the data of the watch.

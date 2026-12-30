@@ -10,10 +10,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace as Obj
 from unittest import mock
 
-from app import ai, analysis, assistant, backup, charts, events, formats, links, scheduler, scraper, taste, telegram_inbox, thumbs, timing, usage, weekly
+from app import ai, ai_brief, analysis, assistant, backup, charts, events, formats, links, results, scheduler, scraper, taste, telegram_inbox, thumbs, timing, usage, weekly
 from app.database import SessionLocal
 from app.migrations import migrate
-from app.models import AIUsage, AppSettings, ChartEntry, Idea, TrendItem, Watch
+from app.models import AIUsage, AppSettings, ChartEntry, FollowerCount, Idea, TrendItem, Watch
 from app.sources import by_link, instagram_graph
 import requests
 
@@ -430,6 +430,81 @@ class Backup(WithFakeAI, unittest.TestCase):
             self.assertEqual(usage.prices()[usage._name("models/gemini-3.5-flash-lite")], (3e-7, 2.5e-6))
             self.assertNotIn("openrouter/auto", usage.prices())
         self.assertEqual(usage._name("claude-opus-4-5-20251101"), usage._name("anthropic/claude-opus-4.5"))
+
+
+class Results(unittest.TestCase):
+    """What the artist's own results teach, and the comparison with the followed artists."""
+    def setUp(self):
+        migrate()
+        self.now = datetime.utcnow()
+        with SessionLocal() as db:
+            w = Watch(name="Results", schedule_enabled=False, created_at=self.now - timedelta(days=90))
+            db.add(w)
+            db.flush()
+            self.id = w.id
+            idea_of = TrendItem(watch_id=w.id, platform="tiktok", source="discovery", title="Busker", artist="Someone", format="street", url="https://x/street", score=4, published_at=self.now)
+            same = TrendItem(watch_id=w.id, platform="tiktok", source="discovery", title="Another", artist="Other", format="street", url="https://x/street2", score=4, published_at=self.now)
+            db.add_all([idea_of, same])
+            db.flush()
+            for n, (views, fmt) in enumerate(((1000, "live"), (1000, "live"), (1000, "cover"), (5000, "street"), (4000, "street"), (100, "cover"), (999_999, "pov"))):
+                # The last one was posted today: too young to conclude
+                db.add(TrendItem(watch_id=w.id, platform="tiktok", source="own", title=f"Own {n}", caption=f"Own {n}", artist="Results", format=fmt, views=views,
+                                 creator_subscribers=1000, url=f"https://x/own{n}", published_at=self.now - timedelta(days=0 if n == 6 else 5 + n)))
+            for n in range(8):
+                db.add(TrendItem(watch_id=w.id, platform="tiktok", source="watch", title="t", artist="Rival", format="live", views=9000, creator_subscribers=5000,
+                                 url=f"https://x/rival{n}", published_at=self.now - timedelta(days=n + 1)))
+            db.add(Idea(watch_id=w.id, video_id=idea_of.id, title="Play in the station", result_url="https://x/own3", status="published"))
+            db.commit()
+
+    def tearDown(self):
+        with SessionLocal() as db:
+            for model in (TrendItem, Idea, FollowerCount):
+                db.query(model).filter(model.watch_id == self.id).delete()
+            db.query(Watch).filter(Watch.id == self.id).delete()
+            db.commit()
+
+    def test_lessons(self):
+        with SessionLocal() as db:
+            text = results.lessons(db, db.get(Watch, self.id))
+            self.assertIn("Own 3", text.split("Worked least")[0])
+            self.assertIn("inspired by a street of Someone", text)
+            self.assertIn("Own 5", text.split("Worked least")[1])
+            self.assertNotIn("Own 6", text)
+            self.assertIn("street: 4.5x over 2 videos", text)
+            with mock.patch.object(ai, "complete", return_value="ideas") as complete:
+                ai_brief.generate_brief(settings(), "w", "", [], [], "en", text)
+                self.assertIn("<artist_results>", complete.call_args.args[2])
+                ai_brief.generate_brief(settings(), "w", "", [], [], "en")
+                self.assertNotIn("<artist_results>", complete.call_args.args[2])
+            db.query(TrendItem).filter(TrendItem.watch_id == self.id, TrendItem.url.in_(["https://x/own0", "https://x/own1"])).delete()
+            self.assertEqual(results.lessons(db, db.get(Watch, self.id)), "")  # too few videos
+            db.rollback()
+
+    def test_ranking(self):
+        with SessionLocal() as db:
+            taste.rerank(db, self.id)
+            rank = lambda: db.query(TrendItem).filter(TrendItem.watch_id == self.id, TrendItem.url == "https://x/street2").one().rank_score
+            liked = rank()
+            self.assertGreater(liked, 4)
+            db.query(TrendItem).filter(TrendItem.watch_id == self.id, TrendItem.url == "https://x/own3").update({"views": 10})
+            db.commit()
+            taste.rerank(db, self.id)
+            self.assertLess(rank(), 4)
+
+    def test_compare(self):
+        with SessionLocal() as db:
+            watch, items = db.get(Watch, self.id), db.query(TrendItem).filter(TrendItem.watch_id == self.id).all()
+            results.record_followers(db, self.id, items, self.now - timedelta(days=10))
+            for it in items:
+                it.creator_subscribers = it.creator_subscribers * 2
+            results.record_followers(db, self.id, items, self.now)
+            results.record_followers(db, self.id, items, self.now)  # same day: not counted twice
+            self.assertEqual(db.query(FollowerCount).filter(FollowerCount.watch_id == self.id).count(), 4)
+            rival, own = results.compare(db, watch)["tiktok"]
+            self.assertEqual((rival["artist"], rival["per_week"], rival["reach"], rival["format"], rival["followers"]), ("Rival", 2.0, 9000, "live", 10000))
+            self.assertEqual((own["own"], own["format"], own["growth"]), (True, "street", {"rate": 1.0, "days": 10}))
+            self.assertIn("OUR ARTIST", results.comparison_text(db, watch))
+            db.rollback()
 
 
 class Questions(WithFakeAI, unittest.TestCase):

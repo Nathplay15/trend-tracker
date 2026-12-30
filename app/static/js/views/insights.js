@@ -79,10 +79,27 @@ export async function renderRadar(view, params) {
   $$("[data-v]", view).forEach(b => b.onclick = () => openVideo(r.videos[b.dataset.v], Object.values(r.videos)));
 }
 
+// The artist next to the followed ones, one platform at a time: views do not compare between platforms
+function renderCompare(platforms, chosen) {
+  const names = Object.keys(platforms).sort((a, b) => platforms[b].some(r => r.own) - platforms[a].some(r => r.own) || platforms[b].length - platforms[a].length);
+  const p = chosen || names[0], rows = platforms[p] || [], me = rows.find(r => r.own);
+  const rest = rows.filter(r => !r.own).map(r => r.per_week).sort((a, b) => a - b), n = v => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(v);
+  const growth = g => g ? `<div class="small" style="color:var(--${g.rate < 0 ? "danger" : "success"})">${t("{rate} in {n} days", { rate: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" }).format(g.rate), n: g.days })}</div>` : "";
+  $("#compare").innerHTML = `<h2>${t("Next to similar artists")}</h2>
+    ${rows.length ? `${names.length > 1 ? `<div class="chips">${names.map(k => `<button class="chip ${k === p ? "active" : ""}" data-p="${k}">${pfBadge(k)}</button>`).join("")}</div>` : ""}
+      ${me && rest.length > 1 ? `<p>${t("Your artist posts {a} videos per week, the others {b}.", { a: `<strong>${n(me.per_week)}</strong>`, b: `<strong>${n(rest[Math.floor(rest.length / 2)])}</strong>` })}</p>` : ""}
+      <div class="card table-wrap"><table class="table"><thead><tr><th>${t("Artist")}</th><th class="num">${t("Usual views")}</th><th class="num">${t("Videos per week")}</th><th>${t("Best format")}</th><th class="num">${t("Followers")}</th></tr></thead>
+        <tbody>${rows.map(r => `<tr ${r.own ? `style="background:var(--accent-soft)"` : ""}><td>${r.own ? `<strong>★ ${t("My artist")}</strong>` : esc(r.artist)}</td><td class="num">${fmt(r.reach)}</td><td class="num">${n(r.per_week)}</td>
+          <td>${r.format ? esc(FORMATS[r.format] || r.format) : "—"}</td><td class="num">${r.followers ? fmt(r.followers) : "—"}${growth(r.growth)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="hint">${t("The followed artists of the watch, over the last 4 weeks, among the videos collected. Some platforms do not give the followers.")}</p>`
+      : `<p class="muted card card-pad">${t("Follow artists similar to yours in the watch to compare them here.")}</p>`}`;
+  $$("[data-p]", $("#compare")).forEach(b => b.onclick = () => renderCompare(platforms, b.dataset.p));
+}
+
 export async function renderResults(view, params) {
   const id = pick(params);
   if (!id) return none(view);
-  const r = await api(`/api/watches/${id}/results`);
+  const [r, others] = await Promise.all([api(`/api/watches/${id}/results`), api(`/api/watches/${id}/compare`)]);
   const kpi = (label, g) => `<div class="card kpi"><span class="label">${label}</span>
     <span class="value">${g.median === null ? "—" : t("{n}× the usual", { n: fmt(g.median) })}</span><span class="sub">${tn("{n} video", "{n} videos", g.count)}</span></div>`;
   const enough = r.inspired.count >= 5 && r.others.count >= 5;
@@ -93,13 +110,19 @@ export async function renderResults(view, params) {
         ${can("editor") ? `<a class="btn btn-primary" href="#/watches/${id}">${t("Configure")}</a>` : ""}</div>`
       : `<div class="kpis">${kpi(t("Inspired by an idea"), r.inspired)}${kpi(t("Other videos"), r.others)}</div>
         ${enough ? "" : `<p class="hint">${t("With fewer than 5 videos on each side, this comparison is only a hint. In the board, add the link of the published video to each idea.")}</p>`}
+        ${r.formats.length ? `<section class="stack-sm"><h2>${t("What works for your artist")}</h2>
+          <div class="wgrid">${r.formats.map(f => `<div class="card card-pad stack-sm"><strong>${esc(FORMATS[f.format] || f.format)}</strong>
+            <p><strong ${f.ratio >= 1.5 ? `style="color:var(--hot)"` : ""}>${t("{n}× the usual", { n: fmt(f.ratio) })}</strong> <span class="small muted">${tn("{n} video", "{n} videos", f.count)}</span></p></div>`).join("")}</div>
+          <p class="hint">${t("The AI ideas and shooting plans take these results into account, and published ideas adjust the ranking of the trends.")}</p></section>` : ""}
         ${r.items.length ? `<div class="card table-wrap"><table class="table"><thead><tr><th>${t("Video")}</th><th>${t("Platform")}</th><th class="num">${t("Views")}</th>
           <th class="num">${t("Against the usual")}</th><th>${t("Idea")}</th><th>${t("Published")}</th></tr></thead>
           <tbody>${r.items.map(v => `<tr data-v="${v.id}" tabindex="0" style="cursor:pointer"><td style="max-width:360px"><div class="truncate">${esc(v.title)}</div></td><td>${pfBadge(v.platform)}</td>
             <td class="num">${v.views ? fmt(v.views) : "—"}</td><td class="num"><strong ${v.ratio >= 2 ? `style="color:var(--hot)"` : ""}>${fmt(v.ratio)}×</strong></td>
             <td class="small">${v.idea_title ? esc(v.idea_title) : "—"}</td><td class="small muted nowrap">${v.published_at ? ago(v.published_at) : "—"}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted card card-pad">${t("Results will appear after the next run.")}</p>`}`}
+    <section class="stack-sm" id="compare"></section>
   </div>`;
+  renderCompare(others);
   $("#x-watch").onchange = e => navigate(`#/results?watch=${e.target.value}`);
   $$("tr[data-v]", view).forEach(tr => {
     tr.onclick = () => openVideo(r.items.find(v => v.id === Number(tr.dataset.v)), r.items);

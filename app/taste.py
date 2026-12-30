@@ -1,4 +1,4 @@
-"""Learns from the team's 👍 / 👎 to rank the videos of each watch.
+"""Learns from the team's 👍 / 👎, and from the results of its published ideas, to rank the videos of each watch.
 
 Each vote counts for the creator, format, type, platform and hashtags of the video. The
 ranking score is the outperformance score, raised or lowered by up to 60 %.
@@ -8,6 +8,7 @@ import re
 from sqlalchemy import func
 
 from .models import TrendItem, VideoFeedback
+from .results import inspiration_votes
 
 WEIGHTS = {"artist": 1.0, "format": 0.8, "tag": 0.5, "source": 0.4, "platform": 0.3}
 MAX_EFFECT = 0.6
@@ -42,7 +43,7 @@ def rerank(db, watch_id: int):
     """Updates the ranking score of every video of a watch."""
     votes = db.query(TrendItem, VideoFeedback.value).join(VideoFeedback, VideoFeedback.video_id == TrendItem.id) \
               .filter(TrendItem.watch_id == watch_id).all()
-    opinions = learn(votes)
+    opinions = learn([*votes, *inspiration_votes(db, watch_id)])
     for it in db.query(TrendItem).filter(TrendItem.watch_id == watch_id):
         rank = round((it.score or 0) * (multiplier(it, opinions) if opinions else 1), 3)
         if it.rank_score != rank:

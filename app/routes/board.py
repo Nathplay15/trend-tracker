@@ -13,6 +13,7 @@ from ..auth import get_current_user, require_role
 from ..database import get_db
 from ..models import AppSettings, Idea, TrendItem, User, VideoAnalysis, Watch
 from ..redact import redact
+from ..results import lessons
 from ..sources.by_link import canonical, platform_of
 from .videos import item_dict
 
@@ -137,7 +138,7 @@ def write_plan(idea_id: int, user: User = Depends(require_role("editor")), db: S
     video = db.get(TrendItem, idea.video_id) if idea.video_id else None
     why = db.query(VideoAnalysis.content).filter(VideoAnalysis.video_id == idea.video_id).scalar() if video else ""
     try:
-        plan = shooting_plan(settings, watch, idea.title, idea.notes, video, why or "")
+        plan = shooting_plan(settings, watch, idea.title, idea.notes, video, why or "", lessons(db, watch))
     except Exception as e:
         raise HTTPException(502, redact(e)[:300])
     idea.plan, idea.updated_at = plan[:10000], datetime.utcnow()

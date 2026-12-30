@@ -245,6 +245,18 @@ class Creator(Base):
     created_at = Column(DateTime, default=utcnow)
 
 
+class FollowerCount(Base):
+    """Followers of the artist (empty name) and of the followed ones, once per day."""
+    __tablename__ = "follower_counts"
+    __table_args__ = (UniqueConstraint("watch_id", "platform", "artist", "day", name="uq_followers"),)
+    id = Column(Integer, primary_key=True)
+    watch_id = Column(Integer, ForeignKey("watches.id"), index=True)
+    platform = Column(String)
+    artist = Column(String, default="")
+    day = Column(String)  # YYYY-MM-DD
+    followers = Column(Integer, default=0)
+
+
 class ChannelCache(Base):
     __tablename__ = "channel_cache"
     key = Column(String, primary_key=True)

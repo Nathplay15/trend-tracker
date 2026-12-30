@@ -14,6 +14,7 @@ from .formats import classify_new
 from .growth import record
 from .models import AppSettings, Brief, RunLog, TrendItem, User, VideoSnapshot, Watch
 from .redact import redact
+from .results import lessons, record_followers
 from .scoring import compute_score, trending_sounds
 from .scraper import collect, collect_light, filter_and_score, learn_yield, pick_digest
 from .taste import disliked, rerank
@@ -226,6 +227,7 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
         rising = record(db, saved, watch.alert_sensitivity)
         log(f"{len(rising)} videos taking off")
         classify_new(db, settings if use_ai else None, saved, log)
+        record_followers(db, watch_id, saved)
         rerank(db, watch_id)
         saved.sort(key=lambda it: it.rank_score or 0, reverse=True)
         thumbs.keep(db, saved[:60] + rising)
@@ -246,7 +248,7 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
         if use_ai and fresh:
             try:
                 brief_text = generate_brief(settings, watch.name, watch.description or "",
-                                            fresh[:30], sounds, watch.language or "en")
+                                            fresh[:30], sounds, watch.language or "en", lessons(db, watch))
                 log("Video ideas generated")
             except Exception as e:
                 log(f"AI ideas: ERROR {e}")

@@ -14,7 +14,7 @@ from ..database import get_db
 from ..growth import RISING_WINDOW
 from ..i18n import tr
 from ..models import (
-    DEFAULT_BLACKLIST, DEFAULT_CN_KEYWORDS, DEFAULT_HASHTAGS, DEFAULT_QUERIES, PLATFORMS, AppSettings, Brief, Creator, Favorite,
+    DEFAULT_BLACKLIST, DEFAULT_CN_KEYWORDS, DEFAULT_HASHTAGS, DEFAULT_QUERIES, PLATFORMS, AppSettings, Brief, Creator, Favorite, FollowerCount,
     Idea, RunLog, TrendItem, User, VideoAnalysis, VideoFeedback, VideoSnapshot, Watch,
 )
 from .. import weekly
@@ -220,7 +220,7 @@ def delete_watch(watch_id: int, user: User = Depends(require_role("editor")), db
         db.query(Favorite).filter(Favorite.video_id.in_(ids)).delete(synchronize_session=False)
         for model in (VideoSnapshot, VideoFeedback, VideoAnalysis):
             db.query(model).filter(model.video_id.in_(ids)).delete(synchronize_session=False)
-    for model in (Idea, TrendItem, Brief, RunLog, Creator):
+    for model in (Idea, TrendItem, Brief, RunLog, Creator, FollowerCount):
         db.query(model).filter(model.watch_id == w.id).delete(synchronize_session=False)
     unschedule_watch(w.id)
     db.delete(w)

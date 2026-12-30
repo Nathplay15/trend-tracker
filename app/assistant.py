@@ -10,6 +10,7 @@ from .ai_brief import _fmt_item
 from .formats import radar
 from .i18n import LANGUAGES
 from .models import AppSettings, Brief, Idea, TrendItem, VideoAnalysis, Watch
+from .results import comparison_text, lessons
 from .scoring import trending_sounds
 from .taste import disliked
 
@@ -106,6 +107,8 @@ def data(db, watch: Watch, question: str, focus: TrendItem | None = None, top: i
     blocks = {
         "today": f"{now:%A %Y-%m-%d} (UTC)",
         "artist": (watch.description or "").strip() or "(no description provided)",
+        "results_of_our_artist": lessons(db, watch, now) or "(too few videos to conclude)",
+        "similar_artists_4_weeks": comparison_text(db, watch, now),
         "videos": "\n".join(_video(n, v) for n, v in enumerate(shown, 1)),
         "formats": "\n".join(f"- {r['format']}: {r['trend']}, {r['before']} videos last week, {r['recent']} this week, "
                              f"{r['outperform']:.0%} do better than the median" for r in radar(trends, now)[:12]),
