@@ -1,7 +1,19 @@
 import { api } from "../api.js";
 import { t } from "../i18n.js";
 import { state } from "../app.js";
-import { $, $$, busy, esc, icon, PLATFORMS, pfDot, toast } from "../ui.js";
+import { $, $$, ago, busy, esc, fmt, icon, PLATFORMS, pfDot, toast } from "../ui.js";
+
+const PROVIDERS = {
+  anthropic: { label: "Claude (Anthropic)" },
+  ollama: { label: "Ollama", url: "http://host.docker.internal:11434/v1", local: true },
+  openai: { label: "OpenAI", url: "https://api.openai.com/v1" },
+  gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  mistral: { label: "Mistral", url: "https://api.mistral.ai/v1" },
+  deepseek: { label: "DeepSeek", url: "https://api.deepseek.com/v1" },
+  openrouter: { label: "OpenRouter", url: "https://openrouter.ai/api/v1" },
+};
+const providerOf = s => s.ai_provider === "anthropic" ? "anthropic"
+  : Object.keys(PROVIDERS).find(k => PROVIDERS[k].url === s.ai_base_url) || "custom";
 
 // {link} is replaced by the link to the service
 const link = (url, label) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -15,11 +27,7 @@ const apiKeys = () => [
   {
     k: "apify_token", label: t("Apify token"), ph: "apify_api_…",
     unlocks: ["instagram", "douyin", "xiaohongshu", "tiktok"],
-    help: t("Unlocks Instagram, Douyin, Xiaohongshu and TikTok hashtags: these platforms block direct scraping. Pay as you go (~$5 per 1,000 videos), with a free credit every month. {link} → Settings → API & Integrations.", { link: link("https://console.apify.com/settings/integrations", "console.apify.com") }),
-  },
-  {
-    k: "anthropic_api_key", label: t("Anthropic API key (Claude)"), ph: "sk-ant-…",
-    help: t("Generates 5 video ideas on every run, tailored to the artist. A few cents per run. {link}", { link: link("https://console.anthropic.com/settings/keys", "console.anthropic.com") }),
+    help: t("Optional. Needed for Douyin, Xiaohongshu, and TikTok and Instagram hashtags, which block direct access. Pay as you go (~$5 per 1,000 videos), with a free credit every month. {link} → Settings → API & Integrations.", { link: link("https://console.apify.com/settings/integrations", "console.apify.com") }),
   },
   {
     k: "telegram_bot_token", label: t("Telegram bot token"), ph: "123456789:ABC…", free: true,
@@ -30,7 +38,6 @@ const apiKeys = () => [
 export async function renderSettings(view) {
   const [s, platforms] = await Promise.all([api("/api/settings"), api("/api/platforms")]);
   state.platforms = platforms;
-  const perQ = s.apify_max_per_query;
 
   view.innerHTML = `
   <div class="page page-narrow">
@@ -60,21 +67,52 @@ export async function renderSettings(view) {
 
     <div class="card card-body stack" style="gap:12px">
       <h3>${t("Apify budget")}</h3>
-      <div class="field"><label for="perq">${t("Max videos per keyword and per platform")}</label>
-        <div class="row"><input class="input" type="number" id="perq" min="5" max="200" value="${perQ}" style="max-width:120px">
-        <button class="btn" id="perq-save">${t("Save")}</button></div>
-        <span class="hint" id="perq-est"></span></div>
+      <div class="grid-2">
+        <div class="field"><label for="mlimit">${t("Results per month")}</label>
+          <input class="input" type="number" id="mlimit" min="0" value="${s.apify_monthly_limit}"><span class="hint">${t("0 = no limit")}</span></div>
+        <div class="field"><label for="perq">${t("Max videos per keyword and per platform")}</label>
+          <input class="input" type="number" id="perq" min="5" max="200" value="${s.apify_max_per_query}"></div></div>
+      <p class="hint">${t("{n} results used this month. The budget is spread over the days, and the keywords take turns.", { n: fmt(s.apify_used) })} <span id="cost"></span></p>
+      <div><button class="btn" id="perq-save">${t("Save")}</button></div>
+    </div>
+
+    <div class="card card-body stack" style="gap:12px">
+      <div class="row"><h3>${t("Instagram official API")}</h3>
+        ${s.instagram_token.set && s.instagram_user_id ? `<span class="badge success"><span class="dot"></span>${t("Configured")}</span>` : `<span class="badge">${t("Optional")}</span>`}<span class="badge">${t("Free")}</span></div>
+      <p class="muted small">${t("Reads the Reels, views and followers of the followed artists without Apify. You need an Instagram professional account linked to a Facebook Page, and a token with instagram_basic, instagram_manage_insights and pages_read_engagement. {link}", { link: link("https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery", t("Guide")) })}</p>
+      <div class="grid-2">
+        <div class="field"><label for="ig-id">${t("Your Instagram account ID (number)")}</label><input class="input" id="ig-id" inputmode="numeric" value="${esc(s.instagram_user_id)}" placeholder="17841400000000000"></div>
+        <div class="field"><label for="ig-token">${t("Access token")}</label><input class="input" type="password" id="ig-token" autocomplete="off" placeholder="${s.instagram_token.set ? t("Paste a new value to replace it") : "EAAB…"}"></div></div>
+      <div class="row"><button class="btn" id="ig-save">${t("Save")}</button>${s.instagram_token.set ? `<button class="btn btn-ghost btn-danger" data-clear="instagram_token">${t("Remove")}</button>` : ""}</div>
+    </div>
+
+    <div class="card card-body stack" style="gap:12px" id="ai-card">
+      <div class="row"><h3>${t("AI")}</h3>${s.ai_ready ? `<span class="badge success"><span class="dot"></span>${t("Configured")}</span>` : `<span class="badge">${t("Optional")}</span>`}</div>
+      <p class="muted small">${t("Writes the video ideas and the shooting plans, and recognises more formats. With Ollama, everything stays on your server and is free.")}</p>
+      <div class="grid-2">
+        <div class="field"><label for="ai-prov">${t("Provider")}</label><select class="select" id="ai-prov">
+          ${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join("")}<option value="custom">${t("Other (OpenAI-compatible)")}</option></select></div>
+        <div class="field"><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="off"></div>
+        <div class="field" data-compat><label for="ai-url">${t("Server address")}</label><input class="input" id="ai-url" type="url" value="${esc(s.ai_base_url)}"></div>
+        <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" list="ai-models" value="${esc(s.ai_model)}"><datalist id="ai-models"></datalist></div></div>
+      <p class="hint" id="ai-hint"></p>
+      <div class="row wrap"><button class="btn btn-primary" id="ai-save">${t("Save and test")}</button><button class="btn" id="ai-list" data-compat>${t("List the models")}</button></div>
+    </div>
+
+    <div class="card card-body stack" style="gap:12px">
+      <h3>${t("Backups")}</h3>
+      ${s.backup_supported ? `<p class="muted small">${t("Every night, in the backups folder next to the database. The last 7 are kept. They contain your keys: protect them.")}</p>
+        <p class="small">${s.backups.length ? t("Last backup: {date}", { date: ago(s.backups[0].at) }) : t("No backup yet")}</p>
+        <div><button class="btn" id="backup">${t("Back up now")}</button></div>` : `<p class="muted small">${t("Use your PostgreSQL server's own backups")}</p>`}
     </div>
   </div>`;
 
-  const est = () => {
-    const n = Number($("#perq").value) || 20;
-    // ~5 keywords × 2 Chinese platforms × 2 (discovery + usage) + TikTok/IG hashtags
-    const perRun = n * 5 * 2 * 2 + n * 5 * 2;
-    $("#perq-est").textContent = t("≈ {n} results per run of a full watch, about ${cost} (≈ ${month} per month if run daily).", { n: perRun, cost: (perRun * 0.005).toFixed(2), month: (perRun * 0.005 * 30).toFixed(0) });
+  const cost = () => {
+    const n = Number($("#mlimit").value);
+    $("#cost").textContent = n ? t("At most about ${cost} per month.", { cost: (n * 0.005).toFixed(2) }) : "";
   };
-  est();
-  $("#perq").oninput = est;
+  cost();
+  $("#mlimit").oninput = cost;
 
   const save = async (body, btn) => {
     busy(btn, true);
@@ -91,5 +129,60 @@ export async function renderSettings(view) {
     save({ [b.dataset.save]: v }, b);
   });
   $$("[data-clear]").forEach(b => b.onclick = () => save({ [b.dataset.clear]: "" }, b));
-  $("#perq-save").onclick = e => save({ apify_max_per_query: Number($("#perq").value) }, e.currentTarget);
+  $("#perq-save").onclick = e => save({ apify_max_per_query: Number($("#perq").value), apify_monthly_limit: Number($("#mlimit").value) }, e.currentTarget);
+  $("#ig-save").onclick = e => {
+    const body = { instagram_user_id: $("#ig-id").value.trim() };
+    if ($("#ig-token").value.trim()) body.instagram_token = $("#ig-token").value.trim();
+    save(body, e.currentTarget);
+  };
+  $("#backup")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    busy(btn, true);
+    try { toast(t((await api("/api/settings/backup", { method: "POST" })).message)); renderSettings(view); }
+    catch (err) { toast(err.message, "error"); busy(btn, false); }
+  });
+
+  // --- AI ---
+  const prov = $("#ai-prov");
+  const showProvider = () => {
+    const p = prov.value, claude = p === "anthropic", key = claude ? s.anthropic_api_key : s.ai_api_key;
+    $$("[data-compat]", $("#ai-card")).forEach(el => (el.hidden = claude));
+    $("#ai-key").placeholder = p === providerOf(s) && key.set ? t("Paste a new value to replace it") : PROVIDERS[p]?.local ? t("Not needed") : "";
+    $("#ai-model").placeholder = claude ? "claude-opus-5-5" : p === "ollama" ? "llama3.1:8b" : "";
+    $("#ai-hint").textContent = p === "ollama" ? t("If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.") : "";
+  };
+  prov.value = providerOf(s);
+  showProvider();
+  prov.onchange = () => {
+    if (PROVIDERS[prov.value]?.url) $("#ai-url").value = PROVIDERS[prov.value].url;
+    $("#ai-model").value = prov.value === providerOf(s) ? s.ai_model : "";
+    showProvider();
+  };
+  const saveAi = async () => {
+    const claude = prov.value === "anthropic", key = $("#ai-key").value.trim();
+    const body = { ai_provider: claude ? "anthropic" : "openai", ai_model: $("#ai-model").value };
+    if (!claude) body.ai_base_url = $("#ai-url").value;
+    if (key) body[claude ? "anthropic_api_key" : "ai_api_key"] = key;
+    else if (!claude && prov.value !== providerOf(s)) body.ai_api_key = "";  // never send a key to another provider
+    await api("/api/settings", { method: "PATCH", body });
+  };
+  $("#ai-save").onclick = async () => {
+    busy($("#ai-save"), true);
+    try {
+      await saveAi();
+      toast(t((await api("/api/settings/ai-test", { method: "POST" })).message));
+      renderSettings(view);
+    } catch (e) { toast(e.message, "error"); busy($("#ai-save"), false); }
+  };
+  $("#ai-list").onclick = async () => {
+    busy($("#ai-list"), true);
+    try {
+      await saveAi();
+      const list = await api("/api/settings/ai-models");
+      $("#ai-models").innerHTML = list.map(m => `<option value="${esc(m)}">`).join("");
+      if (!$("#ai-model").value && list.length) $("#ai-model").value = list[0];
+      toast(t("Models found: {n}", { n: list.length }));
+    } catch (e) { toast(e.message, "error"); }
+    busy($("#ai-list"), false);
+  };
 }

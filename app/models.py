@@ -52,6 +52,18 @@ class AppSettings(Base):
     telegram_bot_token = Column(String, default="")
     # Maximum results per keyword on the paid Apify scrapers (~$5 / 1,000 results)
     apify_max_per_query = Column(Integer, default=20)
+    # Spread over the month, so that a free plan lasts (0 = no limit)
+    apify_monthly_limit = Column(Integer, default=900)
+    apify_month = Column(String, default="")  # month of the counter below
+    apify_used = Column(Integer, default=0)
+    # Instagram through Meta's official API
+    instagram_token = Column(String, default="")
+    instagram_user_id = Column(String, default="")
+    # anthropic, or openai for any compatible server (Ollama, OpenAI, Gemini, Mistral...)
+    ai_provider = Column(String, default="anthropic")
+    ai_base_url = Column(String, default="")
+    ai_model = Column(String, default="")
+    ai_api_key = Column(String, default="")
 
 
 class Watch(Base):
@@ -87,6 +99,10 @@ class Watch(Base):
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow)
     last_run_at = Column(DateTime, nullable=True)
+    # The artist's own accounts, to measure their results: {"name","tiktok","instagram","youtube","bilibili"}
+    own_json = Column(Text, default="{}")
+    source_health = Column(Text, default="{}")  # {platform: runs in a row without any result}
+    apify_cursor = Column(Integer, default=0)   # where the keyword rotation stopped
 
 
 class TrendItem(Base):
@@ -95,7 +111,7 @@ class TrendItem(Base):
     id = Column(Integer, primary_key=True, index=True)
     watch_id = Column(Integer, ForeignKey("watches.id"), index=True, nullable=True)
     platform = Column(String, index=True)
-    source = Column(String, default="")  # watch | song | discovery
+    source = Column(String, default="")  # watch | song | discovery | manual | own
     title = Column(String)
     caption = Column(Text, default="")
     artist = Column(String)
@@ -115,6 +131,9 @@ class TrendItem(Base):
     vs_median = Column(Float, default=0)
     engagement = Column(Float, default=0)
     score = Column(Float, default=0, index=True)
+    rank_score = Column(Float, nullable=True, index=True)  # score adjusted to the team's votes
+    format = Column(String, default="", index=True)
+    thumb_file = Column(String, default="")  # local copy of a thumbnail that expires
     starred = Column(Boolean, default=False)  # legacy global favorite, replaced by Favorite
     growth_day = Column(Float, default=0)     # views gained per day at the current pace
     acceleration = Column(Float, default=0)   # current pace / average pace before
@@ -144,6 +163,35 @@ class Favorite(Base):
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     video_id = Column(Integer, ForeignKey("trend_items.id"), index=True)
     created_at = Column(DateTime, default=utcnow)
+
+
+class VideoFeedback(Base):
+    __tablename__ = "video_feedback"
+    __table_args__ = (UniqueConstraint("user_id", "video_id", name="uq_feedback"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    video_id = Column(Integer, ForeignKey("trend_items.id"), index=True)
+    value = Column(Integer)  # 1 or -1
+
+
+IDEA_STATUSES = ["idea", "to_shoot", "shot", "published"]
+
+
+class Idea(Base):
+    """A card of the production board."""
+    __tablename__ = "ideas"
+    id = Column(Integer, primary_key=True)
+    watch_id = Column(Integer, ForeignKey("watches.id"), index=True)
+    video_id = Column(Integer, ForeignKey("trend_items.id"), nullable=True, index=True)  # inspiration
+    title = Column(String, default="")
+    notes = Column(Text, default="")
+    plan = Column(Text, default="")  # shooting plan written by the AI, editable
+    status = Column(String, default="idea", index=True)
+    assignee_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    result_url = Column(String, default="")  # the published video
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow)
 
 
 class ChannelCache(Base):

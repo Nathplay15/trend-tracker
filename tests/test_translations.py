@@ -21,6 +21,9 @@ def used_texts() -> set[str]:
         source = path.read_text(encoding="utf-8")
         texts.update(re.findall(r"HTTPException\(\d+, " + STRING, source))
         texts.update(re.findall(r'"message": ' + STRING, source))
+    for name, call in (("ai.py", "AIError"), ("sources/by_link.py", "ValueError"), ("telegram_bot.py", "tr\\(language, ")):
+        pattern = (call if call.startswith("tr") else rf"\b{call}\(") + STRING
+        texts.update(re.findall(pattern, (APP / name).read_text(encoding="utf-8")))
     return {json.loads(f'"{t}"') for t in texts}
 
 

@@ -1,0 +1,98 @@
+"""One entry point for every AI provider.
+
+- anthropic: Claude, through the official SDK
+- openai:    any server speaking the OpenAI "chat completions" format: Ollama, LM Studio,
+             OpenAI, Gemini, Mistral, DeepSeek, OpenRouter...
+"""
+import json
+import re
+
+import anthropic
+import requests
+
+CLAUDE_MODEL = "claude-opus-5-5"
+TIMEOUT_S = 300  # local models can be slow
+
+
+class AIError(RuntimeError):
+    pass
+
+
+def ready(settings) -> bool:
+    if settings.ai_provider == "openai":
+        return bool(settings.ai_base_url and settings.ai_model)
+    return bool(settings.anthropic_api_key)
+
+
+def _headers(settings) -> dict:
+    return {"Authorization": f"Bearer {settings.ai_api_key}"} if settings.ai_api_key else {}
+
+
+def _url(settings, path: str) -> str:
+    return settings.ai_base_url.rstrip("/") + path
+
+
+def complete(settings, system: str, prompt: str) -> str:
+    if not ready(settings):
+        raise AIError("No AI is configured")
+    text = _openai(settings, system, prompt) if settings.ai_provider == "openai" else _claude(settings, system, prompt)
+    # Local reasoning models write their thoughts before the answer
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    if not text:
+        raise AIError("The AI returned an empty answer")
+    return text
+
+
+def _claude(settings, system: str, prompt: str) -> str:
+    resp = anthropic.Anthropic(api_key=settings.anthropic_api_key).beta.messages.create(
+        model=settings.ai_model if (settings.ai_model or "").startswith("claude-") else CLAUDE_MODEL,
+        max_tokens=16000,
+        system=system,
+        output_config={"effort": "medium"},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        messages=[{"role": "user", "content": prompt}],
+    )
+    if resp.stop_reason == "refusal":
+        raise AIError("The AI declined to answer")
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
+def _openai(settings, system: str, prompt: str) -> str:
+    try:
+        r = requests.post(_url(settings, "/chat/completions"), headers=_headers(settings), timeout=TIMEOUT_S, json={
+            "model": settings.ai_model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        })
+    except requests.Timeout:
+        raise AIError("The AI server took too long to answer") from None
+    except requests.RequestException:
+        raise AIError("The AI server cannot be reached") from None
+    if r.status_code >= 400:
+        raise AIError(f"AI server HTTP {r.status_code}: {r.text[:200]}")
+    try:
+        return r.json()["choices"][0]["message"]["content"] or ""
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise AIError("Unexpected answer from the AI server") from None
+
+
+def models(settings) -> list[str]:
+    """Models offered by an OpenAI-compatible server (for Ollama: the installed ones)."""
+    try:
+        r = requests.get(_url(settings, "/models"), headers=_headers(settings), timeout=15)
+        r.raise_for_status()
+        return sorted(m["id"].removeprefix("models/") for m in r.json()["data"])
+    except requests.RequestException:
+        raise AIError("The AI server cannot be reached") from None
+    except (ValueError, KeyError, TypeError):
+        raise AIError("Unexpected answer from the AI server") from None
+
+
+def parse_json_object(text: str) -> dict:
+    """First JSON object of an answer, even wrapped in prose or a code block."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        data = json.loads(text[start:end + 1])
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}

@@ -6,7 +6,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .migrations import migrate
-from .routes import users, videos, watches
+from .routes import board, insights, users, videos, watches
+from .thumbs import FOLDER as THUMBS
 from .scheduler import schedule_all, scheduler
 
 migrate()
@@ -59,9 +60,13 @@ async def security_headers(request, call_next):
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
+os.makedirs(THUMBS, exist_ok=True)
+app.mount("/thumbs", StaticFiles(directory=THUMBS), name="thumbs")  # random names, never listed
 app.include_router(users.router)
 app.include_router(watches.router)
 app.include_router(videos.router)
+app.include_router(board.router)
+app.include_router(insights.router)
 
 
 @app.get("/api/health")

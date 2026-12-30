@@ -13,6 +13,9 @@ services:
     ports:
       # SERVER_PORT:8000 — change the left number if it is already taken
       - "8787:8000"
+    extra_hosts:
+      # Lets the app reach an Ollama running on this machine
+      - "host.docker.internal:host-gateway"
     volumes:
       # Database + session secret. Back it up.
       - /DATA/AppData/trend-tracker:/app/data

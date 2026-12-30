@@ -69,7 +69,8 @@ sudo mkdir -p /DATA/AppData/trend-tracker && sudo mv /tmp/trends.db /DATA/AppDat
 - **Do not expose the port directly to the Internet.** Use a VPN such as Tailscale, or an HTTPS
   reverse proxy (Nginx Proxy Manager, Traefik, Caddy).
 - Behind a proxy, set `FORWARDED_ALLOW_IPS=*` only if the app can be reached **only** through it.
-- **Back up** `/DATA/AppData/trend-tracker`, especially with automatic updates.
+- **Backups** are made every night in `/DATA/AppData/trend-tracker/backups`. To restore one, stop the
+  app, replace `trends.db` with the copy, then start again. They contain your API keys: protect them.
 - One instance at a time: two containers would send two recaps.
 
 ## Troubleshooting

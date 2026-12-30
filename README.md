@@ -9,7 +9,13 @@ them into video ideas for your artists.
 - **Outperformance score**: videos are ranked against the creator's usual numbers, not by raw likes.
 - **Take-off alerts**: light checks every few hours follow the view curves and warn you on Telegram as
   soon as a video takes off, once per video.
-- **AI video ideas** (optional): Claude suggests 5 concrete ideas on every run.
+- **Format radar**: which kinds of videos are rising, and which work in China but are still rare in
+  the West (or the reverse).
+- **Votes**: 👍 / 👎 teach each watch what you like. A disliked video disappears for you.
+- **Production board**: from the idea to the published video, with an AI shooting plan, then the
+  results of your artist's videos, inspired ones against the others.
+- **AI of your choice** (optional): Claude, Ollama on your own server, OpenAI, Gemini, Mistral,
+  DeepSeek, OpenRouter or any OpenAI-compatible server. Writes video ideas and shooting plans.
 - **Teams**: accounts, roles, personal favorites, shared watches.
 - **6 languages**: English, French, Simplified Chinese, Brazilian Portuguese, Italian, Spanish.
 
@@ -61,18 +67,28 @@ and TikTok hashtag videos are only measured on full runs.
 |---|---|---|
 | YouTube Shorts | YouTube Data API v3 | Free (10,000 units/day, one watch ≈ 1,100) |
 | TikTok profiles | yt-dlp | Free |
+| Instagram followed artists | Meta's official API (Business Discovery) | Free, needs a professional account |
 | Bilibili | Public search API | Free |
-| TikTok hashtags, Instagram, Douyin, Xiaohongshu | Apify | ~$5 / 1,000 videos, free monthly credit |
-| Video ideas | Claude (Anthropic) | A few cents per run |
+| TikTok and Instagram hashtags, Douyin, Xiaohongshu | Apify | ~$5 / 1,000 videos, free monthly credit |
+| Ideas, shooting plans | The AI you choose | Free with Ollama |
 
-Instagram, Douyin and Xiaohongshu block direct scraping: without an Apify token they stay empty,
-and the interface says so. "Max videos per keyword" in *API keys & sources* caps the bill.
+Douyin, Xiaohongshu and hashtag pages block direct access: without an Apify token they stay empty,
+and the interface says so. To make a free Apify plan last:
+
+- the monthly budget (900 results by default) is spread over the days, and the keywords take turns;
+- a TikTok creator found once, by hashtag or by link, is then followed through their public profile;
+- any video can be added by its link.
+
+**Ollama**: in *API keys & sources*, choose Ollama and its address. On the same machine as the app, use
+`http://host.docker.internal:11434/v1`. Ollama must listen on the network (`OLLAMA_HOST=0.0.0.0`): keep
+its port closed to the Internet.
 
 ## Production
 
 - Put the app behind an HTTPS reverse proxy (Caddy, Traefik, Nginx).
 - For larger teams, use PostgreSQL through `DATABASE_URL`.
-- Back up the data folder (or the PostgreSQL database).
+- The database is copied every night to `backups/` in the data folder, and before each upgrade (last 7
+  kept). Copy that folder to another machine too. With PostgreSQL, use your own backups.
 - Run a single process (no `--workers`): the scheduler lives in the app, several processes would
   send every recap several times.
 

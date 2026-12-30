@@ -74,6 +74,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
+* { scrollbar-color: var(--border-strong) transparent; }
 body {
   margin: 0;
   font: 14px/1.5 var(--font);
@@ -526,3 +527,20 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
   border-radius: var(--radius-sm); box-shadow: var(--shadow);
 }
 .gtip span { color: var(--text-2); }
+
+/* ============ Board, radar, votes ============ */
+.board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 14px; overflow-x: auto; align-items: start; }
+.bcol { display: grid; gap: 10px; padding: 12px; min-height: 160px; align-content: start; background: var(--bg-subtle); border-radius: var(--radius-lg); border: 1px solid transparent; }
+.bcol.over { border-color: var(--accent); }
+.bcard { display: grid; gap: 8px; padding: 10px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; overflow-wrap: anywhere; }
+.bcard:hover, .bcard:focus-visible { border-color: var(--accent); outline: none; }
+.bcard img { width: 100%; height: 110px; object-fit: cover; border-radius: var(--radius-sm); }
+.modal-wide { max-width: 760px; }
+.xthumb { width: 44px; height: 56px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; cursor: pointer; background: var(--bg-hover); flex: none; }
+.xthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vote { width: 28px; height: 28px; display: grid; place-items: center; flex: none; border: 0; background: none; color: var(--text-3); border-radius: 50%; cursor: pointer; }
+.vote:hover { background: var(--bg-hover); color: var(--text); }
+.vote.up.on { color: var(--success); }
+.vote.down.on { color: var(--danger); }
+.vbody .fav-btn { margin-left: 0; }
+.vbody .who strong { flex: 1; }

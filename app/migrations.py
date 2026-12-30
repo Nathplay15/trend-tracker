@@ -4,6 +4,7 @@ import json
 from sqlalchemy import inspect, text
 
 from .auth import get_password_hash, initial_admin_password
+from .backup import back_up
 from .database import Base, SessionLocal, engine
 from .models import DEFAULT_BLACKLIST, DEFAULT_HASHTAGS, DEFAULT_QUERIES, AppSettings, User, Watch
 from .redact import redact
@@ -81,6 +82,10 @@ def _legacy_artists(cfg: dict) -> list[dict]:
 
 def migrate():
     insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    if tables and (set(Base.metadata.tables) - tables or any(
+            {c.name for c in t.columns} - {c["name"] for c in insp.get_columns(t.name)} for t in Base.metadata.sorted_tables)):
+        print(f"[backup] before the upgrade: {back_up()}", flush=True)
     # Versions before the "language" field were in French only: keep their recaps in French
     was_french = "watches" in insp.get_table_names() and "language" not in {
         c["name"] for c in insp.get_columns("watches")}

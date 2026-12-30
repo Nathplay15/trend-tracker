@@ -14,8 +14,19 @@ export const SOURCES = {
   // Getters: the texts are read after the translations are loaded
   watch: { get label() { return t("Followed artist"); }, get short() { return t("Artist"); } },
   song: { get label() { return t("Song usage"); }, get short() { return t("Usage"); } },
+  manual: { get label() { return t("Added by the team"); }, get short() { return t("Added"); } },
+  own: { get label() { return t("Our artist"); }, get short() { return t("Our artist"); } },
   discovery: { get label() { return t("Discovery"); }, get short() { return t("Discovery"); } },
 };
+
+const formatNames = {
+  street: () => t("Street performance"), duet: () => t("Duet or collaboration"), language: () => t("Audience's language"),
+  reaction: () => t("Reaction"), pov: () => t("POV"), songwriting: () => t("Song presentation"), teaser: () => t("Teaser"),
+  cover: () => t("Cover"), live: () => t("Concert"), vlog: () => t("Vlog, behind the scenes"), lyrics: () => t("Lyrics on screen"),
+  clip: () => t("Music video"), acoustic: () => t("Acoustic session"), humor: () => t("Humor"), other: () => t("Other"),
+};
+export const FORMATS = new Proxy({}, { get: (_, k) => formatNames[k]?.() || "" });
+export const FORMAT_KEYS = Object.keys(formatNames).filter(k => k !== "other");
 
 export const ROLES = {
   admin: { get label() { return t("Admin"); }, get desc() { return t("Everything, including users and API keys"); } },
@@ -71,6 +82,11 @@ export function avatarColor(name) {
 
 // ---------- Icons (strokes, 24px viewBox) ----------
 const PATHS = {
+  thumbup: '<path d="M7 10v11"/><path d="M15 5.9 14 10h5.8a2 2 0 0 1 2 2.6l-2.4 7A2 2 0 0 1 17.500 21H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3l3.500-7A3 3 0 0 1 15 5.900Z"/>',
+  thumbdown: '<path d="M17 14V3"/><path d="M9 18.100 10 14H4.200a2 2 0 0 1-2-2.600l2.400-7A2 2 0 0 1 6.500 3H20a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3l-3.500 7A3 3 0 0 1 9 18.100Z"/>',
+  board: '<rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="4" height="8" rx="1"/>',
+  layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.500.500l3-3a5 5 0 0 0-7-7l-1.700 1.700"/><path d="M14 11a5 5 0 0 0-7.500-.500l-3 3a5 5 0 0 0 7 7l1.700-1.700"/>',
   compass: '<circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36z"/>',
   star: '<path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
   radar: '<path d="M19.07 4.93A10 10 0 1 0 22 12"/><path d="M16.24 7.76A6 6 0 1 0 18 12"/><circle cx="12" cy="12" r="2"/><path d="m13.4 10.6 5.65-5.65"/>',

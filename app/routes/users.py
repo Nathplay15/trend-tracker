@@ -1,17 +1,21 @@
 import re
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from .. import ai
 from ..auth import (
     check_login_rate, clear_login_attempts, create_access_token, get_current_user, get_password_hash,
     record_failed_login, require_role, unlock_login, uses_known_password, validate_password,
     verify_login, verify_password,
 )
-from ..database import get_db
+from ..backup import back_up, backups
+from ..database import IS_SQLITE, get_db
 from ..models import ROLES, AppSettings, User
+from ..redact import redact
 
 router = APIRouter(prefix="/api")
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
@@ -165,7 +169,10 @@ def delete_user(user_id: int, user: User = Depends(require_role("admin")), db: S
         raise HTTPException(400, "You cannot delete your own account")
     if u.role == "admin" and _admins_left(db, u.id) == 0:
         raise HTTPException(400, "At least one active administrator is required")
-    from ..models import Favorite, Watch
+    from ..models import Favorite, Idea, VideoFeedback, Watch
+    db.query(VideoFeedback).filter(VideoFeedback.user_id == u.id).delete()
+    db.query(Idea).filter(Idea.assignee_id == u.id).update({"assignee_id": None})
+    db.query(Idea).filter(Idea.created_by == u.id).update({"created_by": None})
     db.query(Favorite).filter(Favorite.user_id == u.id).delete()
     db.query(Watch).filter(Watch.owner_id == u.id).update({"owner_id": user.id})
     db.delete(u)
@@ -174,7 +181,8 @@ def delete_user(user_id: int, user: User = Depends(require_role("admin")), db: S
 
 
 # ---------- Global settings (admin) ----------
-SECRET_FIELDS = ("youtube_api_key", "apify_token", "anthropic_api_key", "telegram_bot_token")
+SECRET_FIELDS = ("youtube_api_key", "apify_token", "anthropic_api_key", "telegram_bot_token", "instagram_token", "ai_api_key")
+PLAIN_FIELDS = ("apify_max_per_query", "apify_monthly_limit", "instagram_user_id", "ai_provider", "ai_base_url", "ai_model")
 
 
 def _mask(v: str) -> dict:
@@ -185,7 +193,11 @@ def _mask(v: str) -> dict:
 def get_settings(user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
     s = db.get(AppSettings, 1)
     data = {f: _mask(getattr(s, f) or "") for f in SECRET_FIELDS}
-    data["apify_max_per_query"] = s.apify_max_per_query
+    data.update({f: getattr(s, f) for f in PLAIN_FIELDS})
+    data["apify_used"] = s.apify_used if s.apify_month == f"{datetime.utcnow():%Y-%m}" else 0
+    data["ai_ready"] = ai.ready(s)
+    data["backups"] = backups()
+    data["backup_supported"] = IS_SQLITE
     return data
 
 
@@ -195,7 +207,14 @@ class SettingsUpdate(BaseModel):
     apify_token: str | None = None
     anthropic_api_key: str | None = None
     telegram_bot_token: str | None = None
-    apify_max_per_query: int | None = None
+    instagram_token: str | None = None
+    ai_api_key: str | None = None
+    apify_max_per_query: int | None = Field(None, ge=5, le=200)
+    apify_monthly_limit: int | None = Field(None, ge=0, le=1_000_000)
+    instagram_user_id: str | None = Field(None, pattern=r"^\s*\d{0,30}\s*$")
+    ai_provider: Literal["anthropic", "openai"] | None = None
+    ai_base_url: str | None = Field(None, max_length=300, pattern=r"^\s*(https?://\S+)?\s*$")
+    ai_model: str | None = Field(None, max_length=120)
 
 
 @router.patch("/settings")
@@ -206,7 +225,36 @@ def update_settings(body: SettingsUpdate, user: User = Depends(require_role("adm
         v = getattr(body, f)
         if v is not None:
             setattr(s, f, v.strip())
-    if body.apify_max_per_query is not None:
-        s.apify_max_per_query = min(max(body.apify_max_per_query, 5), 200)
+    for f in PLAIN_FIELDS:
+        v = getattr(body, f)
+        if v is not None:
+            setattr(s, f, v.strip() if isinstance(v, str) else v)
     db.commit()
     return get_settings(user, db)
+
+
+@router.get("/settings/ai-models")
+def ai_models(user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    s = db.get(AppSettings, 1)
+    if s.ai_provider != "openai" or not s.ai_base_url:
+        raise HTTPException(400, "Save the server address first")
+    try:
+        return ai.models(s)
+    except ai.AIError as e:
+        raise HTTPException(502, redact(e))
+
+
+@router.post("/settings/ai-test")
+def ai_test(user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    try:
+        ai.complete(db.get(AppSettings, 1), "Answer in one short sentence.", "Say hello.")
+    except Exception as e:
+        raise HTTPException(502, redact(e)[:300])
+    return {"message": "The AI answers correctly"}
+
+
+@router.post("/settings/backup")
+def backup_now(user: User = Depends(require_role("admin"))):
+    if not back_up():
+        raise HTTPException(400, "Use your PostgreSQL server's own backups")
+    return {"message": "Backup created"}

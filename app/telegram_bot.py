@@ -6,7 +6,8 @@ from .i18n import tr
 
 BADGES = {"youtube": "🔴 Shorts", "instagram": "🟣 Reels", "tiktok": "⚫ TikTok",
           "douyin": "🎶 Douyin", "xiaohongshu": "📕 Xiaohongshu", "bilibili": "📺 Bilibili"}
-SOURCES = {"watch": "👀 artist", "song": "🔁 song usage", "discovery": "✨ discovery"}
+SOURCES = {"watch": "👀 artist", "song": "🔁 song usage", "discovery": "✨ discovery",
+           "manual": "📌 picked by the team", "own": "⭐ our artist"}
 MAX_LEN = 4000  # Telegram limit: 4096 characters per message
 
 
@@ -71,6 +72,14 @@ def send_alert(token: str, chat_id: str, watch_name: str, items: list, language:
             facts.append(t("{n}× their followers", n=f"{it.follower_ratio:.1f}"))
         blocks.append(_video_line(it, t) + f"   {' · '.join(facts)}\n" + _link(it, t))
     _send_chunks(token, chat_id, blocks)
+
+
+def send_failure(token: str, chat_id: str, watch_name: str, platforms: list[str], language: str = "en") -> None:
+    names = ", ".join(BADGES.get(p, p).split(" ", 1)[-1] for p in platforms)
+    title = tr(language, "{name} — a source has stopped working", name=escape(watch_name))
+    text = tr(language, "No video from {platforms} for two runs in a row. Check the keys and the accounts, or the run log.",
+              platforms=names)
+    send_message(token, chat_id, f"⚠️ <b>{title}</b>\n{text}")
 
 
 def send_digest(token: str, chat_id: str, watch_name: str, items: list, sounds: list[dict],

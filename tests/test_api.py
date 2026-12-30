@@ -16,7 +16,8 @@ from app.models import AppSettings, RunLog, TrendItem, VideoSnapshot, Watch
 ADMIN = ("admin", "admin-test-password")
 
 
-class ApiTest(unittest.TestCase):
+class ApiCase(unittest.TestCase):
+    """A real server, an admin, an editor and a viewer."""
     @classmethod
     def setUpClass(cls):
         with socket.socket() as s:
@@ -40,6 +41,9 @@ class ApiTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        for user in cls.call("GET", "/api/users", cls.admin).json():
+            if user["username"] in cls.tokens:
+                cls.call("DELETE", f"/api/users/{user['id']}", cls.admin)
         cls.server.should_exit = True
         cls.thread.join(5)
 
@@ -61,6 +65,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
+
+class ApiTest(ApiCase):
     # ---------- access ----------
     def test_everything_requires_an_account(self):
         paths = ["/api/me", "/api/users", "/api/settings", "/api/platforms", "/api/watches", "/api/watches/1",

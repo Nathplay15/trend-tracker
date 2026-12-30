@@ -6,6 +6,8 @@ import { renderWatches, renderWatchEditor } from "./views/watches.js";
 import { renderUsers } from "./views/users.js";
 import { renderSettings } from "./views/settings.js";
 import { renderAccount } from "./views/account.js";
+import { renderBoard } from "./views/board.js";
+import { renderRadar, renderResults } from "./views/insights.js";
 
 export const state = {
   me: null,
@@ -129,6 +131,9 @@ export function renderSidebar() {
   sb.innerHTML = `
     <div class="brand"><span class="brand-mark">${icon("trend", 16)}</span>Trend Tracker</div>
     ${navLink("#/explore", "compass", t("Explore"), "")}
+    ${navLink("#/radar", "layers", t("Format radar"))}
+    ${navLink("#/board", "board", t("Production board"))}
+    ${navLink("#/results", "trend", t("My artist"))}
     ${navLink("#/favorites", "star", t("My favorites"))}
     ${navLink("#/watches", "radar", t("Watches"), `<span class="count">${state.watches.length}</span>`)}
     <div class="nav-label">${t("Watches")}</div>
@@ -183,6 +188,9 @@ async function route() {
     let m;
     if (path === "#/explore" || path === "#/" || path === "") await renderExplore(view, { params, isCurrent });
     else if (path === "#/favorites") await renderExplore(view, { params, favorites: true, isCurrent });
+    else if (path === "#/board") await renderBoard(view, params);
+    else if (path === "#/radar") await renderRadar(view, params);
+    else if (path === "#/results") await renderResults(view, params);
     else if (path === "#/watches") await renderWatches(view);
     else if (path === "#/watches/new") await renderWatchEditor(view, null);
     else if ((m = path.match(/^#\/watches\/(\d+)$/))) await renderWatchEditor(view, Number(m[1]));

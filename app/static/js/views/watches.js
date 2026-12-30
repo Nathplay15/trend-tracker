@@ -108,11 +108,8 @@ const CN_MEANINGS = {
 
 const EMPTY = {
   name: "", description: "", platforms: Object.keys(PLATFORMS), artists: [],
-  yt_queries: "wrote this song about you,original song,POV you wrote a song,unreleased song,singing my song to strangers,song i wrote",
-  hashtags: "singersongwriter,originalsong,unreleasedmusic,newmusic,songwriter",
-  cn_keywords: "外国歌手,老外唱中文,欧美宝藏歌手,欧美小众歌曲,英文歌推荐",
   regions: "US,GB", min_followers: 0, max_followers: 1000000, max_age_days: 14, self_promo_only: true,
-  blacklist_words: "", excluded_artists: "taylor swift,ed sheeran,billie eilish,the weeknd,dua lipa", top_n: 10,
+  own: {}, excluded_artists: "taylor swift,ed sheeran,billie eilish,the weeknd,dua lipa", top_n: 10,
   schedule_enabled: true, scheduled_hour: 9, scheduled_minute: 0, telegram_chat_id: "", language: "en",
   alerts_enabled: true, alert_sensitivity: "normal", check_hours: 3,
 };
@@ -121,11 +118,11 @@ const hours = n => new Intl.NumberFormat(locale, { style: "unit", unit: "hour", 
 
 export async function renderWatchEditor(view, id) {
   const editable = can("editor");
+  if (!id && !editable) return navigate("#/watches");
   const [w, platforms] = await Promise.all([
-    id ? api(`/api/watches/${id}`) : Promise.resolve({ ...EMPTY, language: lang }),
+    id ? api(`/api/watches/${id}`) : api("/api/watches/defaults").then(d => ({ ...EMPTY, ...d, language: lang })),
     api("/api/platforms"),
   ]);
-  if (!id && !editable) return navigate("#/watches");
   state.platforms = platforms;
   const dis = editable ? "" : "disabled";
 
@@ -155,6 +152,9 @@ export async function renderWatchEditor(view, id) {
           <div class="field"><label for="f-desc">${t("The artist in a few lines")}</label>
             <textarea class="textarea" id="f-desc" rows="4" placeholder="${t("Style, voice, themes, tracks to push, languages, what they are willing to film, target markets (e.g. China)…")}" ${dis}>${esc(w.description)}</textarea>
             <span class="hint">${t("Used by the AI to suggest suitable video ideas. The more precise, the better the ideas.")}</span></div>
+          <div class="field"><span class="label">${t("Accounts of your artist")}</span>
+            <div class="grid-2">${["tiktok", "instagram", "youtube", "bilibili"].map(k => `<input class="input" data-own="${k}" value="${esc(w.own?.[k] || "")}" placeholder="${PLATFORMS[k].label}" aria-label="${PLATFORMS[k].label}" ${dis}>`).join("")}</div>
+            <span class="hint">${t("Optional. Follows their results in My artist, without mixing them with the trends.")}</span></div>
         </section>
 
         <section class="card card-body stack" id="s-platforms">
@@ -290,6 +290,7 @@ export async function renderWatchEditor(view, id) {
     return {
       name: $("#f-name").value.trim(),
       description: $("#f-desc").value,
+      own: Object.fromEntries($$("[data-own]").map(i => [i.dataset.own, i.value.trim()])),
       platforms: $$("input[name=pf]:checked").map(c => c.value),
       artists: $$("#artists tr").map(tr => Object.fromEntries($$("input", tr).map(i => [i.dataset.k, i.value.trim()]))).filter(a => a.name),
       yt_queries: $("#f-yt").value, hashtags: $("#f-tags").value, cn_keywords: $("#f-cn").value,

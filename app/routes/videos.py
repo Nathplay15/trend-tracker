@@ -3,13 +3,19 @@ import re
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user
+from .. import thumbs
+from ..auth import get_current_user, require_role
 from ..database import get_db
+from ..formats import FORMATS, classify
 from ..growth import RISING_WINDOW
-from ..models import Brief, Favorite, TrendItem, User, VideoSnapshot, Watch
+from ..models import Brief, Favorite, TrendItem, User, VideoFeedback, VideoSnapshot, Watch
+from ..scoring import compute_score
+from ..sources.by_link import fetch
+from ..taste import rerank
 
 router = APIRouter(prefix="/api")
 
@@ -37,17 +43,20 @@ def embed_url(it: TrendItem) -> str:
     return ""
 
 
-def item_dict(it: TrendItem, fav: bool = False, watch_name: str = "") -> dict:
-    d = {c.name: getattr(it, c.name) for c in TrendItem.__table__.columns if c.name not in ("starred",)}
+def item_dict(it: TrendItem, fav: bool = False, watch_name: str = "", vote: int = 0) -> dict:
+    d = {c.name: getattr(it, c.name) for c in TrendItem.__table__.columns if c.name not in ("starred", "thumb_file")}
+    if it.thumb_file:
+        d["thumbnail"] = f"/thumbs/{it.thumb_file}"
     d["embed_url"] = embed_url(it)
     d["is_favorite"] = fav
+    d["vote"] = vote
     d["rising"] = bool(it.rising_at and it.rising_at >= datetime.utcnow() - RISING_WINDOW)
     d["watch_name"] = watch_name
     return d
 
 
 SORTS = {
-    "score": TrendItem.score.desc(),
+    "score": func.coalesce(TrendItem.rank_score, TrendItem.score).desc(),
     "growth": TrendItem.growth_day.desc(),
     "velocity": TrendItem.views_per_day.desc(),
     "views": TrendItem.views.desc(),
@@ -69,6 +78,7 @@ def list_videos(
     min_views: int = 0,
     new_only: bool = False,
     rising: bool = False,
+    video_format: str = "",
     offset: int = 0,
     limit: int = 48,
     user: User = Depends(get_current_user),
@@ -89,6 +99,13 @@ def list_videos(
         base = base.filter(TrendItem.first_seen_at >= datetime.utcnow() - timedelta(days=1))
     if source:
         base = base.filter(TrendItem.source.in_(source.split(",")))
+    else:
+        base = base.filter(TrendItem.source != "own")
+    if video_format in FORMATS:
+        base = base.filter(TrendItem.format == video_format)
+    if not favorites:  # what this user does not want to see any more
+        base = base.filter(TrendItem.id.not_in(db.query(VideoFeedback.video_id).filter(
+            VideoFeedback.user_id == user.id, VideoFeedback.value < 0)))
     if min_views:
         base = base.filter(or_(TrendItem.views >= min_views, TrendItem.views == 0))
     if q.strip():
@@ -108,11 +125,13 @@ def list_videos(
 
     ids = [r.id for r in rows]
     favs = {v for (v,) in db.query(Favorite.video_id).filter(Favorite.user_id == user.id, Favorite.video_id.in_(ids))}
+    votes = dict(db.query(VideoFeedback.video_id, VideoFeedback.value).filter(
+        VideoFeedback.user_id == user.id, VideoFeedback.video_id.in_(ids)).all())
     names = dict(db.query(Watch.id, Watch.name).all())
     return {
         "total": total,
         "facets": facets,
-        "items": [item_dict(r, r.id in favs, names.get(r.watch_id, "")) for r in rows],
+        "items": [item_dict(r, r.id in favs, names.get(r.watch_id, ""), votes.get(r.id, 0)) for r in rows],
     }
 
 
@@ -124,7 +143,8 @@ def history(video_id: int, user: User = Depends(get_current_user), db: Session =
 
 @router.post("/videos/{video_id}/favorite")
 def toggle_favorite(video_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if not db.get(TrendItem, video_id):
+    video = db.get(TrendItem, video_id)
+    if not video:
         raise HTTPException(404, "Video not found")
     fav = db.query(Favorite).filter(Favorite.user_id == user.id, Favorite.video_id == video_id).first()
     if fav:
@@ -134,7 +154,58 @@ def toggle_favorite(video_id: int, user: User = Depends(get_current_user), db: S
         db.add(Favorite(user_id=user.id, video_id=video_id))
         state = True
     db.commit()
+    if state:
+        thumbs.keep(db, [video])
     return {"is_favorite": state}
+
+
+class VoteIn(BaseModel):
+    value: int = Field(ge=-1, le=1)
+
+
+@router.post("/videos/{video_id}/vote")
+def vote(video_id: int, body: VoteIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """👍 (1), 👎 (-1) or no opinion (0). Changes the ranking of the whole watch."""
+    video = db.get(TrendItem, video_id)
+    if not video:
+        raise HTTPException(404, "Video not found")
+    row = db.query(VideoFeedback).filter(VideoFeedback.user_id == user.id, VideoFeedback.video_id == video_id).first()
+    if row and not body.value:
+        db.delete(row)
+    elif row:
+        row.value = body.value
+    elif body.value:
+        db.add(VideoFeedback(user_id=user.id, video_id=video_id, value=body.value))
+    db.commit()
+    rerank(db, video.watch_id)
+    return {"vote": body.value}
+
+
+class LinkIn(BaseModel):
+    watch_id: int
+    url: str = Field(max_length=500)
+
+
+@router.post("/videos/link")
+def add_by_link(body: LinkIn, user: User = Depends(require_role("editor")), db: Session = Depends(get_db)):
+    watch = db.get(Watch, body.watch_id)
+    if not watch:
+        raise HTTPException(404, "Watch not found")
+    try:
+        d = fetch(body.url.strip())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception:
+        raise HTTPException(400, "This video could not be read. Check the link.")
+    video = db.query(TrendItem).filter(TrendItem.watch_id == watch.id, TrendItem.url == d["url"]).first()
+    if not video:
+        compute_score(d)
+        video = TrendItem(watch_id=watch.id, format=classify(f"{d['title']} {d['caption']}"), **d)
+        db.add(video)
+        db.commit()
+        thumbs.keep(db, [video])
+        rerank(db, watch.id)
+    return item_dict(video, watch_name=watch.name)
 
 
 @router.get("/watches/{watch_id}/brief")

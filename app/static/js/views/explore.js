@@ -1,15 +1,16 @@
 import { api } from "../api.js";
 import { locale, t, tn } from "../i18n.js";
 import { growthChart } from "../chart.js";
+import { addToBoard } from "./board.js";
 import { can, navigate, refreshWatches, setCurrentWatch, state } from "../app.js";
 import {
-  $, $$, ago, busy, debounce, esc, fmt, icon, openModal, PLATFORMS, pfBadge, pfDot, SOURCES, toast, when,
+  $, $$, ago, busy, debounce, esc, fmt, FORMAT_KEYS, FORMATS, icon, openModal, PLATFORMS, pfBadge, pfDot, SOURCES, toast, when,
 } from "../ui.js";
 
 const PAGE = 48;
 let pollTimer = null;
 
-const DEFAULTS = { pf: "", src: "", days: "7", sort: "score", q: "", view: "grid", up: "" };
+const DEFAULTS = { pf: "", src: "", days: "7", sort: "score", q: "", view: "grid", up: "", fmt: "" };
 
 function readFilters(params) {
   const f = { ...DEFAULTS };
@@ -60,11 +61,13 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
         </select>
         ${watch && can("editor") ? `
           <a class="btn" href="#/watches/${watch.id}">${icon("edit")}${t("Configure")}</a>
+          <button class="btn" id="add-link">${icon("link")}${t("Add a link")}</button>
           <button class="btn btn-primary" id="run-btn">${icon("zap")}${t("Run")}</button>` : ""}
       </div>
     </div>
 
     ${watch ? `<div id="run-banner"></div>` : ""}
+    ${watch?.failing?.length ? `<div class="callout">${icon("alert")}<div>${t("No video from {platforms} for two runs in a row. Check the keys and the accounts, or the run log.", { platforms: watch.failing.map(p => PLATFORMS[p]?.label || p).join(", ") })}</div></div>` : ""}
     ${watch ? kpisHtml(watch) : ""}
     ${watch ? `<div id="insights"></div>` : ""}
     ${!state.watches.length && !favorites ? noWatchHtml() : ""}
@@ -83,8 +86,10 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
           ${[["1", t("Last 24 hours")], ["7", t("Last 7 days")], ["30", t("Last 30 days")], ["0", t("All time")]]
             .map(([v, l]) => `<option value="${v}" ${f.days === v ? "selected" : ""}>${l}</option>`).join("")}
         </select>`}
+        <select class="select" id="fmt" aria-label="${t("Format")}"><option value="">${t("All formats")}</option>
+          ${FORMAT_KEYS.map(k => `<option value="${k}" ${f.fmt === k ? "selected" : ""}>${FORMATS[k]}</option>`).join("")}</select>
         <select class="select" id="sort" aria-label="${t("Sort")}">
-          ${[["score", t("Outperformance")], ["growth", t("Growth")], ["velocity", t("Views per day")], ["views", t("Total views")], ["likes", t("Likes")], ["recent", t("Recently published")], ["new", t("Newly found")]]
+          ${[["score", t("Best for you")], ["growth", t("Growth")], ["velocity", t("Views per day")], ["views", t("Total views")], ["likes", t("Likes")], ["recent", t("Recently published")], ["new", t("Newly found")]]
             .map(([v, l]) => `<option value="${v}" ${f.sort === v ? "selected" : ""}>${l}</option>`).join("")}
         </select>
         <div class="segmented" id="viewmode" aria-label="${t("Layout")}">
@@ -119,7 +124,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
       const data = await api("/api/videos", {
         query: {
           watch_id: watchId || "", platforms: f.pf, source: f.src, days: f.days, q: f.q, sort: f.sort,
-          favorites: favorites ? "true" : "", rising: f.up ? "true" : "", offset, limit: PAGE,
+          favorites: favorites ? "true" : "", rising: f.up ? "true" : "", video_format: f.fmt, offset, limit: PAGE,
         },
       });
       if (!isCurrent()) return;
@@ -179,6 +184,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
     sync(); renderResults();
   };
   $("#days")?.addEventListener("change", e => { f.days = e.target.value; sync(); load(); });
+  $("#fmt").onchange = e => { f.fmt = e.target.value; sync(); load(); };
   $("#sort").onchange = e => { f.sort = e.target.value; sync(); load(); };
   $("#pf-chips").onclick = e => {
     if (e.target.closest("[data-up]")) { f.up = f.up ? "" : "1"; sync(); load(); return; }
@@ -190,10 +196,12 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
   };
   $("#more").onclick = async e => { busy(e.target, true); await load(false); busy(e.target, false); };
   $("#results").onclick = e => {
+    const vote = e.target.closest("[data-vote]");
+    if (vote) { e.stopPropagation(); return sendVote(items.find(i => i.id === Number(vote.dataset.id)), Number(vote.dataset.vote), vote.closest("[data-open]")); }
     const fav = e.target.closest("[data-fav]");
     if (fav) { e.stopPropagation(); return toggleFav(Number(fav.dataset.fav), fav, items); }
     const open = e.target.closest("[data-open]");
-    if (open) openVideo(items.find(i => i.id === Number(open.dataset.open)), items, renderResults);
+    if (open) openVideo(items.find(i => i.id === Number(open.dataset.open)), items);
   };
   $("#results").onkeydown = e => {
     if (e.key === "Enter" && e.target.matches("[data-open]")) e.target.click();
@@ -201,6 +209,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
 
   if (watch) {
     const rerender = () => { if (isCurrent()) navigate(location.hash); };
+    $("#add-link")?.addEventListener("click", () => addLink(watch, () => load()));
     $("#run-btn")?.addEventListener("click", () => runWatch(watch, rerender, isCurrent));
     loadInsights(watch);
     if (watch.running) pollRun(watch, rerender, isCurrent);
@@ -242,7 +251,7 @@ function noWatchHtml() {
 function emptyHtml(watch, favorites, f) {
   if (favorites) return `<div class="card empty"><div class="icon">${icon("star", 20)}</div><h2>${t("No favorites")}</h2>
     <p class="muted">${t("Click the star on a video to keep it here.")}</p></div>`;
-  const filtered = f.up || f.q || f.pf || f.src || f.days !== "0";
+  const filtered = f.fmt || f.up || f.q || f.pf || f.src || f.days !== "0";
   return `<div class="card empty"><div class="icon">${icon("search", 20)}</div>
     <h2>${filtered ? t("No videos match these filters") : t("No videos yet")}</h2>
     <p class="muted">${filtered ? t("Widen the period or remove filters.") : watch && can("editor") ? t("Start a first run with the Run button.") : t("Results will appear after the next run.")}</p></div>`;
@@ -257,6 +266,45 @@ function perfLabel(i) {
   if (i.vs_median && i.vs_median >= 1.5) return t("{n}× their usual", { n: fmt(i.vs_median) });
   if (i.follower_ratio && i.follower_ratio >= 0.5) return t("{n}× their followers", { n: fmt(i.follower_ratio) });
   return "";
+}
+
+function voteButtons(i) {
+  const b = (v, cls, ic, label) => `<button class="vote ${cls} ${i.vote === v ? "on" : ""}" data-vote="${v}" data-id="${i.id}" aria-label="${label}" title="${label}" aria-pressed="${i.vote === v}">${icon(ic, 14)}</button>`;
+  return b(1, "up", "thumbup", t("More like this")) + b(-1, "down", "thumbdown", t("Less like this"));
+}
+
+// The vote changes the ranking of the whole watch; a disliked video leaves the list
+async function sendVote(i, value, cardEl) {
+  const next = i.vote === value ? 0 : value;
+  try {
+    await api(`/api/videos/${i.id}/vote`, { method: "POST", body: { value: next } });
+    i.vote = next;
+    $$(`[data-vote][data-id="${i.id}"]`).forEach(b => {
+      b.classList.toggle("on", Number(b.dataset.vote) === next);
+      b.setAttribute("aria-pressed", Number(b.dataset.vote) === next);
+    });
+    if (next < 0 && cardEl) cardEl.remove();
+    toast(next > 0 ? t("Noted: more videos like this one") : next < 0 ? t("Noted: this video is hidden") : t("Opinion removed"));
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function addLink(watch, done) {
+  openModal({
+    title: t("Add a link"),
+    body: `<div class="field"><label for="l-url">${t("Video link")}</label><input class="input" id="l-url" type="url" placeholder="https://www.tiktok.com/@…/video/…">
+      <span class="hint">${t("TikTok, YouTube and Bilibili: the numbers are read automatically. A TikTok creator is then followed for free. Instagram, Douyin and Xiaohongshu: only the link is kept.")}</span></div>`,
+    foot: `<button class="btn" data-close>${t("Cancel")}</button><button class="btn btn-primary" id="l-ok">${t("Add")}</button>`,
+    onMount: (m, close) => {
+      const ok = m.querySelector("#l-ok");
+      ok.onclick = async () => {
+        busy(ok, true);
+        try {
+          const v = await api("/api/videos/link", { method: "POST", body: { watch_id: watch.id, url: m.querySelector("#l-url").value.trim() } });
+          close(); toast(t("Video added")); done(); openVideo(v, [v]);
+        } catch (e) { toast(e.message, "error"); busy(ok, false); }
+      };
+    },
+  });
 }
 
 function riseBadge(i) {
@@ -284,10 +332,11 @@ function cardHtml(i) {
     </div>
     <div class="vbody">
       <div class="who"><strong class="truncate">${esc(i.artist || "—")}</strong>
+        ${voteButtons(i)}
         <button class="fav-btn ${i.is_favorite ? "on" : ""}" data-fav="${i.id}" aria-label="${t("Favorite")}" aria-pressed="${i.is_favorite}">${icon("star", 15)}</button></div>
       <p class="title">${esc(i.title || i.caption || "")}</p>
       <div class="meta">
-        <span class="src-tag">${esc(SOURCES[i.source]?.short || "")}</span>
+        <span class="src-tag">${esc(FORMATS[i.format && i.format !== "other" ? i.format : ""] || SOURCES[i.source]?.short || "")}</span>
         ${perf ? `<span class="perf">${icon("trend", 12)} ${perf}</span>` : ""}
         <span class="spacer"></span><span class="nowrap">${i.published_at ? ago(i.published_at) : ""}</span>
       </div>
@@ -311,7 +360,7 @@ function listHtml(items, showWatch) {
       <td class="num">${fmt(i.likes)}</td>
       <td class="perf small nowrap">${i.rising ? riseBadge(i) + " " : ""}${perfLabel(i)}</td>
       <td class="small muted nowrap">${i.published_at ? ago(i.published_at) : "—"}</td>
-      <td><button class="fav-btn ${i.is_favorite ? "on" : ""}" data-fav="${i.id}" aria-label="${t("Favorite")}">${icon("star", 15)}</button></td>
+      <td class="row" style="gap:2px;border:0">${voteButtons(i)}<button class="fav-btn ${i.is_favorite ? "on" : ""}" data-fav="${i.id}" aria-label="${t("Favorite")}">${icon("star", 15)}</button></td>
     </tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -326,7 +375,7 @@ async function toggleFav(id, btn, items) {
 }
 
 // ---------- Video player ----------
-function openVideo(i, items, rerender) {
+export function openVideo(i, items) {
   if (!i) return;
   const metric = (v, l) => `<div class="metric"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   const perf = perfLabel(i);
@@ -342,6 +391,7 @@ function openVideo(i, items, rerender) {
       <div class="player-pane">${player}</div>
       <div class="detail-pane">
         <div class="row">${pfBadge(i.platform)}<span class="badge">${esc(SOURCES[i.source]?.label || "")}</span>
+          ${FORMATS[i.format] && i.format !== "other" ? `<span class="badge">${FORMATS[i.format]}</span>` : ""}
           <span class="spacer"></span><button class="btn btn-ghost btn-sm btn-icon" data-close aria-label="${t("Close")}">${icon("x")}</button></div>
         <div class="stack-sm">
           <h2>${esc(i.artist || "—")}</h2>
@@ -369,13 +419,17 @@ function openVideo(i, items, rerender) {
         </div>
         <div class="row wrap">
           <a class="btn btn-primary" href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${icon("external")}${t("Open on {platform}", { platform: esc(PLATFORMS[i.platform]?.label) })}</a>
+          ${can("editor") && i.source !== "own" ? `<button class="btn" data-board>${icon("board")}${t("Add to the board")}</button>` : ""}
           <button class="btn" data-fav-modal>${icon("star")}${i.is_favorite ? t("Remove from favorites") : t("Add to favorites")}</button>
+          ${i.source !== "own" ? voteButtons(i) : ""}
           <button class="btn btn-ghost btn-icon" data-copy title="${t("Copy link")}">${icon("copy")}</button>
         </div>
       </div>`,
     onMount: m => {
       const chart = m.querySelector("[data-chart]");
       api(`/api/videos/${i.id}/history`).then(h => { if (chart.isConnected) growthChart(chart, h); }).catch(() => {});
+      m.querySelector("[data-board]")?.addEventListener("click", () => addToBoard(i));
+      m.querySelectorAll("[data-vote]").forEach(b => b.onclick = () => sendVote(i, Number(b.dataset.vote)));
       m.querySelector("[data-copy]").onclick = async () => {
         try { await navigator.clipboard.writeText(i.url); toast(t("Link copied")); } catch { toast(t("Could not copy"), "error"); }
       };
@@ -395,7 +449,7 @@ async function loadInsights(watch) {
   try { b = await api(`/api/watches/${watch.id}/brief`); } catch { return; }
   if (!b || (!b.content && !(b.sounds || []).length)) {
     box.innerHTML = state.me.role === "admin" || can("editor") ? `<div class="callout info">${icon("sparkles")}<div>
-      <strong>${t("AI video ideas")}</strong> — ${t("Add an Anthropic key ({keys}) and describe the artist in {watch}: every run will bring you 5 concrete ideas based on what works.", {
+      <strong>${t("AI video ideas")}</strong> — ${t("Choose an AI ({keys}) and describe the artist in {watch}: every run will bring you 5 concrete ideas based on what works.", {
         keys: state.me.role === "admin" ? `<a href="#/admin/settings">${t("API keys")}</a>` : t("ask an admin"),
         watch: `<a href="#/watches/${watch.id}">${t("the watch")}</a>`,
       })}</div></div>` : "";
@@ -408,7 +462,7 @@ async function loadInsights(watch) {
     <div class="body">
       ${(b.sounds || []).length ? `<div class="sounds">${b.sounds.slice(0, 10).map(s =>
         `<a class="sound-chip" href="${esc(s.example)}" target="_blank" rel="noopener noreferrer" title="${tn("{n} video", "{n} videos", s.count)} · ${t("{n} views", { n: fmt(s.views) })}">${icon("music", 12)}${esc(s.sound)} <b>· ${tn("{n} creator", "{n} creators", s.creators ?? s.count)}</b></a>`).join("")}</div>` : ""}
-      ${b.content ? `<div class="brief-text">${esc(b.content)}</div>` : `<p class="muted small">${t("Add an Anthropic key to receive video ideas.")}</p>`}
+      ${b.content ? `<div class="brief-text">${esc(b.content)}</div>` : `<p class="muted small">${t("Choose an AI to receive video ideas.")}</p>`}
     </div></details>`;
   box.querySelector("details").addEventListener("toggle", e => {
     try { sessionStorage.setItem("tt_ins_" + watch.id, e.target.open ? "1" : "0"); } catch {}

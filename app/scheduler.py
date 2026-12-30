@@ -7,13 +7,17 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from .ai_brief import generate_brief
+from . import ai, thumbs
+from .backup import back_up
 from .database import SessionLocal
+from .formats import classify_new
 from .growth import record
 from .models import AppSettings, Brief, RunLog, TrendItem, VideoSnapshot, Watch
 from .redact import redact
 from .scoring import compute_score, trending_sounds
 from .scraper import collect, collect_light, filter_and_score, pick_digest
-from .telegram_bot import send_alert, send_digest
+from .taste import disliked, rerank
+from .telegram_bot import send_alert, send_digest, send_failure
 
 TZ = os.getenv("TZ", "Europe/Paris")
 scheduler = BackgroundScheduler(timezone=TZ)
@@ -50,7 +54,7 @@ def _upsert(db, watch_id: int, d: dict) -> TrendItem:
     item = db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.url == d["url"]).first()
     if item:
         for k in UPDATABLE:
-            if k in d:
+            if k in d and not (k == "source" and item.source == "manual"):
                 setattr(item, k, d[k])
         item.scraped_at = datetime.utcnow()
     else:
@@ -102,6 +106,26 @@ def _send_alerts(db, watch: Watch, settings: AppSettings, rising: list[TrendItem
         log(f"Telegram: ERROR {e}")
 
 
+def _watch_sources(watch: Watch, settings: AppSettings, asked: set[str], raw: list[dict], log):
+    """Warns when a platform gives nothing two runs in a row (blocked, expired key...)."""
+    got = {it["platform"] for it in raw if it["source"] != "own"}
+    health = json.loads(watch.source_health or "{}")
+    broken = []
+    for p in asked:
+        health[p] = 0 if p in got else health.get(p, 0) + 1
+        if health[p] == 2:
+            broken.append(p)
+    watch.source_health = json.dumps({p: n for p, n in health.items() if n})
+    if not broken:
+        return
+    log(f"No result two runs in a row: {', '.join(broken)}")
+    if settings.telegram_bot_token and watch.telegram_chat_id:
+        try:
+            send_failure(settings.telegram_bot_token, watch.telegram_chat_id, watch.name, broken, watch.language or "en")
+        except Exception as e:
+            log(f"Telegram: ERROR {e}")
+
+
 def _refresh(it: TrendItem, stats: dict):
     """Applies fresh numbers to a known video and recomputes its score."""
     d = {c.name: getattr(it, c.name) for c in TrendItem.__table__.columns}
@@ -151,7 +175,10 @@ def _check(watch_id: int) -> dict:
                 seen.append(it)
         db.commit()
 
+        classify_new(db, None, seen, log)
+        rerank(db, watch_id)
         rising = record(db, seen, watch.alert_sensitivity)
+        thumbs.keep(db, rising)
         log(f"{len(seen)} videos checked, {len(rising)} taking off")
         _send_alerts(db, watch, settings, rising, log)
 
@@ -186,26 +213,33 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
     try:
         settings = db.get(AppSettings, 1)
         log(f"Starting \"{watch.name}\"")
-        raw = collect(watch, settings, db, log)
+        raw, asked = collect(watch, settings, db, log)
+        _watch_sources(watch, settings, asked, raw, log)
         scored = filter_and_score(raw, watch, log)
 
         saved = [_upsert(db, watch_id, d) for d in scored]
         db.commit()
         rising = record(db, saved, watch.alert_sensitivity)
         log(f"{len(rising)} videos taking off")
+        classify_new(db, settings, saved, log)
+        rerank(db, watch_id)
+        saved.sort(key=lambda it: it.rank_score or 0, reverse=True)
+        thumbs.keep(db, saved[:60] + rising)
 
         cutoff = datetime.utcnow() - timedelta(days=14)
-        fresh = [it for it in saved if not it.sent_at or it.sent_at < cutoff]
+        unwanted = disliked(db, watch_id)
+        fresh = [it for it in saved if it.source != "own" and it.id not in unwanted and (not it.sent_at or it.sent_at < cutoff)]
         digest = pick_digest(fresh, watch.top_n or 10, key=lambda it: {
-            "platform": it.platform, "source": it.source, "artist": it.artist, "score": it.score})
-        sounds = trending_sounds(scored)
+            "platform": it.platform, "source": it.source, "artist": it.artist, "score": it.rank_score or 0})
+        others = [d for d in scored if d["source"] != "own"]
+        sounds = trending_sounds(others)
         log(f"Selection: {len(digest)} videos for the recap, {len(sounds)} sounds used by several creators")
 
         brief_text = None
-        if settings.anthropic_api_key and scored:
+        if ai.ready(settings) and fresh:
             try:
-                brief_text = generate_brief(settings.anthropic_api_key, watch.name, watch.description or "",
-                                            scored[:30], sounds, watch.language or "en")
+                brief_text = generate_brief(settings, watch.name, watch.description or "",
+                                            fresh[:30], sounds, watch.language or "en")
                 log("Video ideas generated")
             except Exception as e:
                 log(f"AI ideas: ERROR {e}")
@@ -279,7 +313,18 @@ def next_run(watch_id: int):
     return job.next_run_time if job else None
 
 
+def nightly():
+    """Backup, then removal of the thumbnails nobody needs any more."""
+    print(f"[backup] {back_up() or 'nothing to back up'}", flush=True)
+    db = SessionLocal()
+    try:
+        thumbs.clean(db)
+    finally:
+        db.close()
+
+
 def schedule_all():
+    scheduler.add_job(nightly, "cron", hour=3, minute=30, id="nightly", replace_existing=True, misfire_grace_time=6 * 3600)
     db = SessionLocal()
     try:
         for w in db.query(Watch).all():

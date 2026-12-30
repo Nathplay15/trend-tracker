@@ -13,10 +13,13 @@ from ..auth import get_current_user, require_role
 from ..database import get_db
 from ..growth import RISING_WINDOW
 from ..i18n import tr
-from ..models import PLATFORMS, AppSettings, Brief, Favorite, RunLog, TrendItem, User, VideoSnapshot, Watch
+from ..models import (
+    DEFAULT_BLACKLIST, DEFAULT_CN_KEYWORDS, DEFAULT_HASHTAGS, DEFAULT_QUERIES, PLATFORMS, AppSettings, Brief, Favorite,
+    Idea, RunLog, TrendItem, User, VideoFeedback, VideoSnapshot, Watch,
+)
 from ..redact import redact
 from ..scheduler import is_running, next_run, run_in_background, schedule_watch, unschedule_watch
-from ..scraper import get_artists, platform_availability
+from ..scraper import get_artists, get_own, platform_availability
 from ..telegram_bot import send_message
 
 router = APIRouter(prefix="/api")
@@ -25,6 +28,7 @@ FIELDS = ("name", "description", "yt_queries", "hashtags", "cn_keywords", "regio
           "max_followers", "max_age_days", "self_promo_only", "blacklist_words", "excluded_artists", "top_n",
           "schedule_enabled", "scheduled_hour", "scheduled_minute", "telegram_chat_id", "language",
           "alerts_enabled", "alert_sensitivity", "check_hours")
+OWN_FIELDS = ("tiktok", "instagram", "youtube", "bilibili")
 
 
 class ArtistIn(BaseModel):
@@ -36,20 +40,29 @@ class ArtistIn(BaseModel):
     cn_keyword: str = ""
 
 
+class OwnIn(BaseModel):
+    """The artist's own accounts."""
+    tiktok: str = ""
+    instagram: str = ""
+    youtube: str = ""
+    bilibili: str = ""
+
+
 class WatchIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = ""
     platforms: list[str] = PLATFORMS
     artists: list[ArtistIn] = []
-    yt_queries: str = ""
-    hashtags: str = ""
-    cn_keywords: str = ""
+    own: OwnIn = Field(default_factory=lambda: OwnIn())
+    yt_queries: str = DEFAULT_QUERIES
+    hashtags: str = DEFAULT_HASHTAGS
+    cn_keywords: str = DEFAULT_CN_KEYWORDS
     regions: str = ""
     min_followers: int = 0
     max_followers: int = 0
     max_age_days: int = Field(14, ge=1, le=90)
     self_promo_only: bool = True
-    blacklist_words: str = ""
+    blacklist_words: str = DEFAULT_BLACKLIST
     excluded_artists: str = ""
     top_n: int = Field(10, ge=3, le=30)
     schedule_enabled: bool = True
@@ -86,6 +99,7 @@ def watch_dict(w: Watch, db: Session, full: bool = False) -> dict:
                                              TrendItem.rising_at >= datetime.utcnow() - RISING_WINDOW).count(),
         "last_check": db.query(func.max(VideoSnapshot.at)).join(TrendItem, TrendItem.id == VideoSnapshot.video_id)
                         .filter(TrendItem.watch_id == w.id).scalar(),
+        "failing": [p for p, n in json.loads(w.source_health or "{}").items() if n >= 2],
         "running": is_running(w.id),
         "next_run": nr.isoformat() if nr else None,
         "last_run": None if not last else {
@@ -98,6 +112,7 @@ def watch_dict(w: Watch, db: Session, full: bool = False) -> dict:
     if full:
         for f in FIELDS:
             d[f] = getattr(w, f)
+        d["own"] = get_own(w)
     return d
 
 
@@ -109,6 +124,13 @@ def platforms(user: User = Depends(get_current_user), db: Session = Depends(get_
 @router.get("/watches")
 def list_watches(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return [watch_dict(w, db) for w in db.query(Watch).order_by(Watch.name).all()]
+
+
+@router.get("/watches/defaults")
+def watch_defaults(user: User = Depends(require_role("editor"))):
+    """Starting point of a new watch."""
+    return {"yt_queries": DEFAULT_QUERIES, "hashtags": DEFAULT_HASHTAGS, "cn_keywords": DEFAULT_CN_KEYWORDS,
+            "blacklist_words": DEFAULT_BLACKLIST}
 
 
 @router.get("/watches/{watch_id}")
@@ -136,6 +158,9 @@ def _apply(w: Watch, body: WatchIn):
             "bilibili": a.bilibili.strip(),
             "cn_keyword": a.cn_keyword.strip(),
         })
+    own = body.own.model_dump()
+    w.own_json = json.dumps({"tiktok": _clean_handle(own["tiktok"]), "instagram": _clean_handle(own["instagram"]),
+                             "youtube": own["youtube"].strip(), "bilibili": own["bilibili"].strip()}, ensure_ascii=False)
     w.artists_json = json.dumps(artists, ensure_ascii=False)
     w.updated_at = datetime.utcnow()
 
@@ -167,7 +192,7 @@ def duplicate_watch(watch_id: int, user: User = Depends(require_role("editor")),
     src = db.get(Watch, watch_id)
     if not src:
         raise HTTPException(404, "Watch not found")
-    w = Watch(owner_id=user.id, platforms=src.platforms, artists_json=src.artists_json)
+    w = Watch(owner_id=user.id, platforms=src.platforms, artists_json=src.artists_json, own_json=src.own_json)
     for f in FIELDS:
         setattr(w, f, getattr(src, f))
     w.name = f"{src.name} (copy)"[:80]
@@ -190,8 +215,9 @@ def delete_watch(watch_id: int, user: User = Depends(require_role("editor")), db
     ids = [i for (i,) in db.query(TrendItem.id).filter(TrendItem.watch_id == w.id)]
     if ids:
         db.query(Favorite).filter(Favorite.video_id.in_(ids)).delete(synchronize_session=False)
-        db.query(VideoSnapshot).filter(VideoSnapshot.video_id.in_(ids)).delete(synchronize_session=False)
-    for model in (TrendItem, Brief, RunLog):
+        for model in (VideoSnapshot, VideoFeedback):
+            db.query(model).filter(model.video_id.in_(ids)).delete(synchronize_session=False)
+    for model in (Idea, TrendItem, Brief, RunLog):
         db.query(model).filter(model.watch_id == w.id).delete(synchronize_session=False)
     unschedule_watch(w.id)
     db.delete(w)
