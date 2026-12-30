@@ -84,6 +84,18 @@ class AI(WithFakeAI, unittest.TestCase):
         with mock.patch.object(ai, "_request", return_value=mock.Mock(json=lambda: {"data": [{"id": n} for n in names]})):
             self.assertEqual(ai.models(settings()), ["gemini-3.8-flash", "llava:13b", "olive:7b"])
 
+    def test_busy_server(self):
+        busy, fine = mock.Mock(status_code=503, text="high demand"), mock.Mock(status_code=200, json=lambda: {"data": [{"id": "m"}]})
+        limit = mock.Mock(status_code=429, text="quota")
+        for answers, message, waits in (([busy, fine], None, 1), ([busy] * 3, "overloaded", 2), ([limit], "usage limit", 0)):
+            with mock.patch.object(ai.requests, "request", side_effect=answers), mock.patch.object(ai.time, "sleep") as sleep:
+                if message:
+                    with self.assertRaisesRegex(ai.AIError, message):
+                        ai.models(settings())
+                else:
+                    self.assertEqual(ai.models(settings()), ["m"])
+                self.assertEqual(sleep.call_count, waits)
+
     def test_error_messages(self):
         def reply(status, data):
             r = requests.Response()

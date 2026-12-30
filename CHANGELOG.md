@@ -8,6 +8,7 @@ needs something from you.
 ### Fixed
 - The AI model is chosen in a real list, which scrolls on phones. Models that do not write text are hidden, and the
   first name of the alphabet is no longer picked.
+- When the AI is overloaded, the request is tried again twice, then the message says so clearly.
 
 ## 1.1.1 - 2026-12-30
 

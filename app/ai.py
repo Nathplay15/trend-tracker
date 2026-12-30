@@ -8,6 +8,7 @@
 import base64
 import json
 import re
+import time
 
 import anthropic
 import requests
@@ -16,6 +17,8 @@ from . import chatgpt
 
 CLAUDE_MODEL = "claude-opus-5-5"
 TIMEOUT_S = 300  # local models can be slow
+BUSY = (502, 503, 504, 529)
+RETRY_AFTER_S = (4, 12)  # a busy server often answers a few seconds later
 # Models that do not answer with text: hidden from the list (their name can still be typed)
 NOT_TEXT = re.compile(r"(^|[-_/.])(embed\w*|image\w*|imagen|veo|sora|lyria|tts|audio|live|realtime|transcribe|whisper|dall|moderation|aqa|"
                       r"robotics|computer-use|deep-research|antigravity|nano-banana)([-_/.:]|$)", re.I)
@@ -89,8 +92,30 @@ def _claude(settings, system: str, prompt: str, images) -> str:
 
 
 def _request(settings, method: str, path: str, timeout: int, **kw) -> requests.Response:
+    for wait in (*RETRY_AFTER_S, None):
+        r = _send(settings, method, path, timeout, **kw)
+        if r.status_code not in BUSY or wait is None:
+            break
+        time.sleep(wait)
+    if r.status_code < 400:
+        return r
+    detail = _detail(r)
+    # Google answers 400 to a wrong key
+    if r.status_code == 401 or (r.status_code == 400 and re.search(r"(api|auth).?key", detail, re.I)):
+        raise AIError("The API key is not valid: copy it again")
+    if r.status_code in BUSY:
+        raise AIError("The AI is overloaded for now: try again in a few minutes, or choose another model")
+    if r.status_code == 429:
+        raise AIError("The usage limit of this AI is reached: try again later, or choose another model")
+    error = AIError(f"AI server HTTP {r.status_code}: {detail[:200]}")
+    # Ollama answers 500 when a model cannot read pictures
+    error.refused_input = r.status_code in (400, 404, 415, 422, 500)
+    raise error
+
+
+def _send(settings, method: str, path: str, timeout: int, **kw) -> requests.Response:
     try:
-        r = requests.request(method, _url(settings, path), headers=_headers(settings), timeout=timeout, **kw)
+        return requests.request(method, _url(settings, path), headers=_headers(settings), timeout=timeout, **kw)
     except requests.Timeout:
         raise AIError("The AI server took too long to answer") from None
     except (requests.exceptions.InvalidHeader, UnicodeError):
@@ -99,16 +124,6 @@ def _request(settings, method: str, path: str, timeout: int, **kw) -> requests.R
         if "NameResolution" in str(e) or "name resolution" in str(e):
             raise AIError("The name of the AI server was not found: check the address, and the internet access of Trend Tracker") from None
         raise AIError("The AI server cannot be reached") from None
-    if r.status_code < 400:
-        return r
-    detail = _detail(r)
-    # Google answers 400 to a wrong key
-    if r.status_code == 401 or (r.status_code == 400 and re.search(r"(api|auth).?key", detail, re.I)):
-        raise AIError("The API key is not valid: copy it again")
-    error = AIError(f"AI server HTTP {r.status_code}: {detail[:200]}")
-    # Ollama answers 500 when a model cannot read pictures
-    error.refused_input = r.status_code in (400, 404, 415, 422, 500)
-    raise error
 
 
 def _detail(r: requests.Response) -> str:
