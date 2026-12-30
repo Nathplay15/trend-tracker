@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import (
     check_login_rate, clear_login_attempts, create_access_token, get_current_user, get_password_hash,
-    record_failed_login, require_role, uses_known_password, validate_password,
+    record_failed_login, require_role, unlock_login, uses_known_password, validate_password,
     verify_login, verify_password,
 )
 from ..database import get_db
@@ -151,6 +151,7 @@ def update_user(user_id: int, body: UserUpdate, user: User = Depends(require_rol
         validate_password(body.password)
         u.hashed_password = get_password_hash(body.password)
         u.token_version = (u.token_version or 0) + 1
+        unlock_login(u.username)
     db.commit()
     return user_dict(u)
 

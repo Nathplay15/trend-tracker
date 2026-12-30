@@ -108,6 +108,17 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(codes, [400] * auth.MAX_ATTEMPTS + [429])
         self.assertEqual(self.login(*ADMIN).status_code, 429)
 
+    def test_password_reset_unlocks_the_account(self):
+        user = self.call("POST", "/api/users", self.admin,
+                         json={"username": "locked", "password": "first-password"}).json()
+        for _ in range(auth.MAX_ATTEMPTS):
+            self.login("locked", "wrong")
+            self.login("editor", "wrong")
+        self.assertEqual(self.login("locked", "first-password").status_code, 429)
+        self.call("PATCH", f"/api/users/{user['id']}", self.admin, json={"password": "second-password"})
+        self.assertEqual(self.login("locked", "second-password").status_code, 200)
+        self.assertEqual(self.login("editor", "editor-password").status_code, 429)  # others stay locked
+
     def test_password_spraying_is_blocked(self):
         for i in range(auth.MAX_ATTEMPTS_IP):
             auth.record_failed_login("127.0.0.1", f"user{i}")

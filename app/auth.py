@@ -148,3 +148,10 @@ def record_failed_login(ip: str, username: str):
 def clear_login_attempts(ip: str, username: str):
     with _lock:
         _attempts.pop(f"{ip}:{username.lower()}", None)
+
+
+def unlock_login(username: str):
+    """After a password reset: forget the failed attempts on this account, from any address."""
+    with _lock:
+        for key in [k for k in _attempts if k.endswith(f":{username.lower()}")]:
+            del _attempts[key]
