@@ -1,0 +1,64 @@
+# Trend Tracker: ready for Arcane, Portainer, CasaOS or `docker compose up -d`.
+# GitHub builds the image on every code change. Guide: DEPLOY.md
+name: trend-tracker
+
+services:
+  trend-tracker:
+    image: ghcr.io/nathplay15/trend-tracker:latest
+    container_name: trend-tracker
+    restart: unless-stopped
+    pull_policy: always
+    ports:
+      # SERVER_PORT:8000 — change the left number if it is already taken
+      - "8787:8000"
+    volumes:
+      # Database + session secret. Back it up.
+      - /DATA/AppData/trend-tracker:/app/data
+    environment:
+      - TZ=Europe/Paris
+      # Password of the "admin" account on a new database (8 characters min).
+      # Empty: a random password is shown in the logs on first start.
+      - ADMIN_PASSWORD=
+      # Behind a reverse proxy, and reachable only through it: set "*"
+      - FORWARDED_ALLOW_IPS=127.0.0.1
+    labels:
+      # Arcane: allow automatic updates (needed when it is set to "Only the listed ones")
+      - com.getarcaneapp.arcane.updater=true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    x-casaos:
+      envs:
+        - container: TZ
+          description:
+            en_us: Timezone for scheduled sends
+        - container: ADMIN_PASSWORD
+          description:
+            en_us: Initial admin password (new database only)
+      ports:
+        - container: "8000"
+          description:
+            en_us: Web UI
+      volumes:
+        - container: /app/data
+          description:
+            en_us: Database and session secret
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: trend-tracker
+  author: self
+  category: Utilities
+  description:
+    en_us: Spot short music videos that outperform on TikTok, Reels, Shorts, Douyin, Xiaohongshu and Bilibili.
+  developer: self
+  tagline:
+    en_us: Music trend watch
+  title:
+    en_us: Trend Tracker
+  index: /
+  port_map: "8787"

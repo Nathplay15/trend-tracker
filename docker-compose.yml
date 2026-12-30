@@ -1,0 +1,19 @@
+services:
+  trend-tracker:
+    build: .
+    container_name: trend_tracker_app
+    restart: always
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      # Time zone of the scheduled runs
+      - TZ=Europe/Paris
+      # Password of the "admin" account on a new database (8 characters min).
+      # Empty: a random password is shown in the logs on first start.
+      - ADMIN_PASSWORD=
+      # Optional, for larger teams: a PostgreSQL database
+      # - DATABASE_URL=postgresql+psycopg://trend:password@db:5432/trend
+      # Optional: otherwise a random secret is generated in data/
+      # - JWT_SECRET=a_long_random_string

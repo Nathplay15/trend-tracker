@@ -1,0 +1,154 @@
+from datetime import datetime
+
+from sqlalchemy import (
+    Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
+)
+
+from .database import Base
+
+PLATFORMS = ["tiktok", "instagram", "youtube", "douyin", "xiaohongshu", "bilibili"]
+ROLES = ["admin", "editor", "viewer"]
+
+DEFAULT_BLACKLIST = (
+    "choreography,shuffle,museum,movie,soundtrack,the voice,audition,interview,podcast,"
+    "reaction,review,karaoke,lesson,how to play,tutorial,vevo,compilation,nostalgia,roast,"
+    "music theory,tour film,trailer,kpop,story behind,explains,year-old,top 5,top 10,most painful,"
+    "fan edit,fancam,playlist,歌单,合集,盘点,串烧,伴奏,教学"
+)
+DEFAULT_QUERIES = (
+    "wrote this song about you,original song,POV you wrote a song,unreleased song,"
+    "singing my song to strangers,song i wrote"
+)
+DEFAULT_HASHTAGS = "singersongwriter,originalsong,unreleasedmusic,newmusic,songwriter"
+# Douyin / Xiaohongshu / Bilibili searches: foreign artists breaking through in China
+DEFAULT_CN_KEYWORDS = "外国歌手,老外唱中文,欧美宝藏歌手,欧美小众歌曲,英文歌推荐"
+
+
+def utcnow():
+    return datetime.utcnow()
+
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, unique=True, index=True)
+    display_name = Column(String, default="")
+    hashed_password = Column(String)
+    is_admin = Column(Boolean, default=False)  # legacy field, replaced by role
+    role = Column(String, default="viewer")     # admin | editor | viewer
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=utcnow)
+    last_login_at = Column(DateTime, nullable=True)
+    token_version = Column(Integer, default=0)  # incremented = signs out every session
+
+
+class AppSettings(Base):
+    """Global settings (admin): API keys shared by every watch."""
+    __tablename__ = "app_settings"
+    id = Column(Integer, primary_key=True, default=1)
+    youtube_api_key = Column(String, default="")
+    apify_token = Column(String, default="")
+    anthropic_api_key = Column(String, default="")
+    telegram_bot_token = Column(String, default="")
+    # Maximum results per keyword on the paid Apify scrapers (~$5 / 1,000 results)
+    apify_max_per_query = Column(Integer, default=20)
+
+
+class Watch(Base):
+    """A watch: an artist (or a theme) + its sources + its filters + its Telegram delivery."""
+    __tablename__ = "watches"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, default="My watch")
+    description = Column(Text, default="")  # artist profile, used for the AI ideas
+    language = Column(String, default="en")  # language of the Telegram recap and AI ideas
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    platforms = Column(String, default=",".join(PLATFORMS))
+    # [{"name","tiktok","instagram","youtube","bilibili","cn_keyword"}]
+    artists_json = Column(Text, default="[]")
+    yt_queries = Column(Text, default=DEFAULT_QUERIES)
+    hashtags = Column(Text, default=DEFAULT_HASHTAGS)
+    cn_keywords = Column(Text, default=DEFAULT_CN_KEYWORDS)
+    regions = Column(String, default="US,GB")
+    min_followers = Column(Integer, default=0)
+    max_followers = Column(Integer, default=1000000)
+    max_age_days = Column(Integer, default=14)
+    self_promo_only = Column(Boolean, default=True)
+    blacklist_words = Column(Text, default=DEFAULT_BLACKLIST)
+    excluded_artists = Column(Text, default="taylor swift,ed sheeran,billie eilish,the weeknd,dua lipa")
+    top_n = Column(Integer, default=10)
+    schedule_enabled = Column(Boolean, default=True)
+    scheduled_hour = Column(Integer, default=9)
+    scheduled_minute = Column(Integer, default=0)
+    telegram_chat_id = Column(String, default="")
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow)
+    last_run_at = Column(DateTime, nullable=True)
+
+
+class TrendItem(Base):
+    __tablename__ = "trend_items"
+    __table_args__ = (UniqueConstraint("watch_id", "url", name="uq_watch_url"),)
+    id = Column(Integer, primary_key=True, index=True)
+    watch_id = Column(Integer, ForeignKey("watches.id"), index=True, nullable=True)
+    platform = Column(String, index=True)
+    source = Column(String, default="")  # watch | song | discovery
+    title = Column(String)
+    caption = Column(Text, default="")
+    artist = Column(String)
+    creator_subscribers = Column(Integer, default=0)
+    likes = Column(Integer, default=0)
+    views = Column(Integer, default=0)
+    comments = Column(Integer, default=0)
+    shares = Column(Integer, default=0)
+    saves = Column(Integer, default=0)
+    region = Column(String, default="")
+    url = Column(String, index=True)
+    thumbnail = Column(String, default="")
+    sound = Column(String, default="")
+    published_at = Column(DateTime, nullable=True)
+    views_per_day = Column(Float, default=0)
+    follower_ratio = Column(Float, default=0)
+    vs_median = Column(Float, default=0)
+    engagement = Column(Float, default=0)
+    score = Column(Float, default=0, index=True)
+    starred = Column(Boolean, default=False)  # legacy global favorite, replaced by Favorite
+    sent_at = Column(DateTime, nullable=True)
+    scraped_at = Column(DateTime, default=utcnow, index=True)
+    first_seen_at = Column(DateTime, default=utcnow)
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+    __table_args__ = (UniqueConstraint("user_id", "video_id", name="uq_fav"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    video_id = Column(Integer, ForeignKey("trend_items.id"), index=True)
+    created_at = Column(DateTime, default=utcnow)
+
+
+class ChannelCache(Base):
+    __tablename__ = "channel_cache"
+    key = Column(String, primary_key=True)
+    channel_id = Column(String)
+    title = Column(String, default="")
+
+
+class Brief(Base):
+    __tablename__ = "briefs"
+    id = Column(Integer, primary_key=True, index=True)
+    watch_id = Column(Integer, ForeignKey("watches.id"), index=True, nullable=True)
+    content = Column(Text)
+    sounds_json = Column(Text, default="[]")
+    created_at = Column(DateTime, default=utcnow)
+
+
+class RunLog(Base):
+    __tablename__ = "run_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    watch_id = Column(Integer, ForeignKey("watches.id"), index=True, nullable=True)
+    triggered_by = Column(String, default="auto")
+    started_at = Column(DateTime, default=utcnow)
+    finished_at = Column(DateTime, nullable=True)
+    status = Column(String, default="running")  # running | ok | error
+    found = Column(Integer, default=0)
+    log = Column(Text, default="")
