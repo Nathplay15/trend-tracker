@@ -351,6 +351,8 @@
   "Automatic": "Automatique",
   "A Meta Model API key is needed. A Muse Code subscription key does not work here.": "Il faut une clé Meta Model API. La clé d'un abonnement Muse Code ne marche pas ici.",
   "If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.": "Si Ollama tourne sur une autre machine, mets son adresse. Il doit accepter les connexions du réseau (OLLAMA_HOST=0.0.0.0). Les petits modèles écrivent des idées moins bonnes.",
+  "Choose a model": "Choisis un modèle",
+  "Other model…": "Autre modèle…",
   "Models found: {n}": "Modèles trouvés : {n}",
   "Favorites are personal, watches are shared.": "Les favoris sont personnels, les veilles sont partagées.",
   "Add a user": "Ajouter un utilisateur",

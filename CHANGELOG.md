@@ -3,6 +3,12 @@
 Versions follow `MAJOR.MINOR.PATCH`: PATCH for fixes, MINOR for new features, MAJOR when an update
 needs something from you.
 
+## 1.1.2 - 2026-12-30
+
+### Fixed
+- The AI model is chosen in a real list, which scrolls on phones. Models that do not write text are hidden, and the
+  first name of the alphabet is no longer picked.
+
 ## 1.1.1 - 2026-12-30
 
 ### Fixed

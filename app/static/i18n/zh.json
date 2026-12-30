@@ -351,6 +351,8 @@
   "Automatic": "自动",
   "A Meta Model API key is needed. A Muse Code subscription key does not work here.": "需要 Meta Model API 密钥。Muse Code 订阅的密钥在此无效。",
   "If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.": "如果 Ollama 在另一台机器上运行，请填写其地址，并允许网络连接（OLLAMA_HOST=0.0.0.0）。小模型的创意质量较低。",
+  "Choose a model": "选择模型",
+  "Other model…": "其他模型…",
   "Models found: {n}": "找到的模型：{n}",
   "Favorites are personal, watches are shared.": "收藏属于个人，监测由团队共享。",
   "Add a user": "添加用户",

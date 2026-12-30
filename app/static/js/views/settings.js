@@ -8,7 +8,7 @@ const PROVIDERS = {
   chatgpt: { label: "ChatGPT (Plus, Pro…)" },
   ollama: { label: "Ollama", url: "http://host.docker.internal:11434/v1", local: true },
   openai: { label: "OpenAI", url: "https://api.openai.com/v1" },
-  gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash" },
   mistral: { label: "Mistral", url: "https://api.mistral.ai/v1" },
   deepseek: { label: "DeepSeek", url: "https://api.deepseek.com/v1" },
   muse: { label: "Muse (Meta)", url: "https://api.meta.ai/v1", model: "muse-spark-1.3" },
@@ -97,7 +97,7 @@ export async function renderSettings(view) {
           ${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join("")}<option value="custom">${t("Other (OpenAI-compatible)")}</option></select></div>
         <div class="field" data-key-field><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="new-password"></div>
         <div class="field" data-compat><label for="ai-url">${t("Server address")}</label><input class="input" id="ai-url" type="url" value="${esc(s.ai_base_url)}"></div>
-        <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" list="ai-models" value="${esc(s.ai_model)}"><datalist id="ai-models"></datalist></div></div>
+        <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" value="${esc(s.ai_model)}"><select class="select" id="ai-pick" aria-label="${t("Model")}" hidden></select></div></div>
       <div class="stack" style="gap:12px" id="gpt" hidden>
         <p class="muted small">${t("Uses your ChatGPT plan, without an API key, also during the automatic runs. OpenAI only allows it for yourself: the other users of Trend Tracker cannot use it.")}</p>
         ${s.chatgpt.connected ? `<div class="row wrap"><span class="badge success"><span class="dot"></span>${t("Using ChatGPT plan")}</span><span class="small">${esc(s.chatgpt.email)}</span>
@@ -175,14 +175,32 @@ export async function renderSettings(view) {
   prov.value = providerOf(s);
   showProvider();
   prov.onchange = () => {
+    showList([]);
     if (PROVIDERS[prov.value]?.url) $("#ai-url").value = PROVIDERS[prov.value].url;
     $("#ai-model").value = prov.value === providerOf(s) ? s.ai_model : "";
     showProvider();
   };
+  // A real list: phones do not scroll the suggestions of a text field
+  const pick = $("#ai-pick"), OTHER = "?";
+  const showList = list => {
+    const model = $("#ai-model"), wanted = [model.value.trim(), PROVIDERS[prov.value]?.model].find(m => list.includes(m)) || "";
+    pick.hidden = !list.length;
+    model.hidden = !!list.length;
+    if (!list.length) return;
+    pick.innerHTML = `<option value="">${prov.value === "chatgpt" ? t("Automatic") : t("Choose a model")}</option>`
+      + list.map(m => `<option>${esc(m)}</option>`).join("") + `<option value="${OTHER}">${t("Other model…")}</option>`;
+    pick.value = model.value = wanted;
+  };
+  pick.onchange = () => {
+    const other = pick.value === OTHER;
+    $("#ai-model").hidden = !other;
+    $("#ai-model").value = other ? "" : pick.value;
+    if (other) $("#ai-model").focus();
+  };
   const saveAi = async () => {
     const claude = prov.value === "anthropic", key = $("#ai-key").value.trim();
     if (prov.value === "chatgpt") return api("/api/settings", { method: "PATCH", body: { ai_provider: "chatgpt", ai_model: $("#ai-model").value } });
-    const body = { ai_provider: claude ? "anthropic" : "openai", ai_model: $("#ai-model").value };
+    const body = { ai_provider: claude ? "anthropic" : "openai", ai_model: $("#ai-model").value.trim() || PROVIDERS[prov.value]?.model || "" };
     if (!claude) body.ai_base_url = $("#ai-url").value;
     if (key) body[claude ? "anthropic_api_key" : "ai_api_key"] = key;
     else if (!claude && body.ai_base_url.trim() !== s.ai_base_url) body.ai_api_key = "";  // never send a key to another provider
@@ -224,8 +242,7 @@ export async function renderSettings(view) {
     try {
       await saveAi();
       const list = await api("/api/settings/ai-models");
-      $("#ai-models").innerHTML = list.map(m => `<option value="${esc(m)}">`).join("");
-      if (!$("#ai-model").value && list.length) $("#ai-model").value = list[0];
+      showList(list);
       toast(t("Models found: {n}", { n: list.length }));
     } catch (e) { toast(e.message, "error"); }
     busy($("#ai-list"), false);

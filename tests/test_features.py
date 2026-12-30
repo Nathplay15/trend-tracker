@@ -78,6 +78,12 @@ class AI(WithFakeAI, unittest.TestCase):
             ai.complete(settings(ai_base_url="http://127.0.0.1:9/v1", ai_api_key="hidden"), "", "")
         self.assertFalse(ai.ready(settings(ai_model="")))
 
+    def test_only_text_models(self):
+        names = ["models/antigravity-preview-05-2026", "models/gemini-3.8-flash", "models/gemini-2.5-flash-image", "models/gemini-embedding-2",
+                 "models/gemini-3.8-flash-preview-tts", "models/imagen-4", "models/gemini-3.8-live", "olive:7b", "llava:13b"]
+        with mock.patch.object(ai, "_request", return_value=mock.Mock(json=lambda: {"data": [{"id": n} for n in names]})):
+            self.assertEqual(ai.models(settings()), ["gemini-3.8-flash", "llava:13b", "olive:7b"])
+
     def test_error_messages(self):
         def reply(status, data):
             r = requests.Response()

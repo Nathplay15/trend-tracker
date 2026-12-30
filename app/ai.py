@@ -16,6 +16,9 @@ from . import chatgpt
 
 CLAUDE_MODEL = "claude-opus-5-5"
 TIMEOUT_S = 300  # local models can be slow
+# Models that do not answer with text: hidden from the list (their name can still be typed)
+NOT_TEXT = re.compile(r"(^|[-_/.])(embed\w*|image\w*|imagen|veo|sora|lyria|tts|audio|live|realtime|transcribe|whisper|dall|moderation|aqa|"
+                      r"robotics|computer-use|deep-research|antigravity|nano-banana)([-_/.:]|$)", re.I)
 
 
 class AIError(RuntimeError):
@@ -148,7 +151,8 @@ def models(settings) -> list[str]:
         return chatgpt.models()
     r = _request(settings, "GET", "/models", 20)
     try:
-        return sorted(m["id"].removeprefix("models/") for m in r.json()["data"])
+        names = sorted(m["id"].removeprefix("models/") for m in r.json()["data"])
+        return [n for n in names if not NOT_TEXT.search(n)] or names
     except (ValueError, KeyError, TypeError):
         raise AIError("Unexpected answer from the AI server") from None
 
