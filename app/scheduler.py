@@ -9,10 +9,11 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from .ai_brief import generate_brief
 from .database import SessionLocal
-from .models import AppSettings, Brief, RunLog, TrendItem, Watch
-from .scoring import trending_sounds
-from .scraper import collect, filter_and_score, pick_digest
-from .telegram_bot import send_digest
+from .growth import record
+from .models import AppSettings, Brief, RunLog, TrendItem, VideoSnapshot, Watch
+from .scoring import compute_score, trending_sounds
+from .scraper import collect, collect_light, filter_and_score, pick_digest
+from .telegram_bot import send_alert, send_digest
 
 TZ = os.getenv("TZ", "Europe/Paris")
 # HTTP errors sometimes contain the API key in the URL: never in the visible logs
@@ -22,7 +23,9 @@ scheduler = BackgroundScheduler(timezone=TZ)
 # One run at a time (API quotas + load), but we know which ones are waiting
 _global_lock = threading.Lock()
 _state_lock = threading.Lock()
-_active: set[int] = set()  # watches running or queued
+_active: set[int] = set()    # watches running or queued
+_checking: set[int] = set()  # watches in a light check
+MAX_ALERTS = 5  # videos per alert message
 
 UPDATABLE = ("source", "title", "likes", "views", "comments", "shares", "saves", "creator_subscribers",
              "views_per_day", "follower_ratio", "vs_median", "engagement", "score", "thumbnail",
@@ -69,6 +72,101 @@ def _guarded(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
             _active.discard(watch_id)
 
 
+def _logger(db, run: RunLog):
+    def log(msg: str):
+        msg = _SECRET_RE.sub(r"\1***", str(msg))
+        if len(msg) > 600:
+            msg = msg[:600] + "…"
+        line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
+        print(f"[watch {run.watch_id}] {line}", flush=True)
+        run.log = (run.log or "") + line + "\n"
+        db.commit()
+    return log
+
+
+def _send_alerts(db, watch: Watch, settings: AppSettings, rising: list[TrendItem], log):
+    """One alert per video, ever."""
+    new = [it for it in rising if not it.alerted_at][:MAX_ALERTS]
+    if not (new and watch.alerts_enabled and settings.telegram_bot_token and watch.telegram_chat_id):
+        return
+    try:
+        send_alert(settings.telegram_bot_token, watch.telegram_chat_id, watch.name, new, watch.language or "en")
+        for it in new:
+            it.alerted_at = datetime.utcnow()
+        log(f"Alert sent on Telegram: {len(new)} videos taking off")
+    except Exception as e:
+        log(f"Telegram: ERROR {e}")
+
+
+def _refresh(it: TrendItem, stats: dict):
+    """Applies fresh numbers to a known video and recomputes its score."""
+    d = {c.name: getattr(it, c.name) for c in TrendItem.__table__.columns}
+    if it.views and it.vs_median:
+        d["vs_median"] = round(it.vs_median * stats["views"] / it.views, 2)
+    d.update(stats)
+    compute_score(d)
+    for k in (*stats, "vs_median", "views_per_day", "follower_ratio", "engagement", "score"):
+        setattr(it, k, d[k])
+    it.scraped_at = datetime.utcnow()
+
+
+def check_watch(watch_id: int) -> dict:
+    """Light check between two runs: refreshes the numbers and alerts on take-offs."""
+    with _state_lock:
+        if watch_id in _active or watch_id in _checking:
+            return {"status": "busy"}
+        _checking.add(watch_id)
+    try:
+        with _global_lock:
+            return _check(watch_id)
+    finally:
+        with _state_lock:
+            _checking.discard(watch_id)
+
+
+def _check(watch_id: int) -> dict:
+    db = SessionLocal()
+    watch = db.get(Watch, watch_id)
+    if not watch:
+        db.close()
+        return {"status": "missing"}
+    run = RunLog(watch_id=watch_id, status="running", log="", kind="check")
+    db.add(run)
+    db.commit()
+    log = _logger(db, run)
+    try:
+        settings = db.get(AppSettings, 1)
+        raw, fresh = collect_light(watch, settings, db, log)
+        seen = [_upsert(db, watch_id, d) for d in filter_and_score(raw, watch, log)]
+        db.commit()
+        done = {it.url for it in seen}
+        urls = [u for u in fresh if u not in done]
+        for i in range(0, len(urls), 500):
+            for it in db.query(TrendItem).filter(TrendItem.watch_id == watch_id, TrendItem.url.in_(urls[i:i + 500])):
+                _refresh(it, fresh[it.url])
+                seen.append(it)
+        db.commit()
+
+        rising = record(db, seen, watch.alert_sensitivity)
+        log(f"{len(seen)} videos checked, {len(rising)} taking off")
+        _send_alerts(db, watch, settings, rising, log)
+
+        now = datetime.utcnow()
+        db.query(RunLog).filter(RunLog.kind == "check", RunLog.started_at < now - timedelta(days=7)).delete()
+        db.query(VideoSnapshot).filter(VideoSnapshot.at < now - timedelta(days=90)).delete()
+        run.status, run.found = "ok", len(rising)
+        return {"status": "ok", "checked": len(seen), "rising": len(rising)}
+    except Exception as e:
+        db.rollback()
+        log(f"ERROR: {e}\n{traceback.format_exc()}")
+        run.status = "error"
+        return {"status": "error", "error": str(e)}
+    finally:
+        run.finished_at = datetime.utcnow()
+        db.commit()
+        db.close()
+
+
 def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
     db = SessionLocal()
     watch = db.get(Watch, watch_id)
@@ -79,14 +177,7 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
     db.add(run)
     db.commit()
 
-    def log(msg: str):
-        msg = _SECRET_RE.sub(r"\1***", str(msg))
-        if len(msg) > 600:
-            msg = msg[:600] + "…"
-        line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
-        print(f"[watch {watch_id}] {line}", flush=True)
-        run.log = (run.log or "") + line + "\n"
-        db.commit()
+    log = _logger(db, run)
 
     try:
         settings = db.get(AppSettings, 1)
@@ -96,6 +187,8 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
 
         saved = [_upsert(db, watch_id, d) for d in scored]
         db.commit()
+        rising = record(db, saved, watch.alert_sensitivity)
+        log(f"{len(rising)} videos taking off")
 
         cutoff = datetime.utcnow() - timedelta(days=14)
         fresh = [it for it in saved if not it.sent_at or it.sent_at < cutoff]
@@ -122,9 +215,13 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
                 now = datetime.utcnow()
                 for it in digest:
                     it.sent_at = now
+                    if it in rising:
+                        it.alerted_at = it.alerted_at or now  # already in the recap
                 log("Recap sent on Telegram")
             except Exception as e:
                 log(f"Telegram: ERROR {e}")
+        if send_telegram:
+            _send_alerts(db, watch, settings, rising, log)
 
         run.status = "ok"
         run.found = len(scored)
@@ -158,9 +255,19 @@ def schedule_watch(w: Watch):
                           id=job_id, misfire_grace_time=3600, coalesce=True, max_instances=1)
 
 
+    check_id = f"check_{w.id}"
+    if scheduler.get_job(check_id):
+        scheduler.remove_job(check_id)
+    if w.alerts_enabled:
+        # The minute depends on the watch, so that they do not all start together
+        scheduler.add_job(check_watch, "cron", args=[w.id], hour=f"*/{w.check_hours or 3}", minute=(w.id * 7 + 13) % 60,
+                          id=check_id, misfire_grace_time=1800, coalesce=True, max_instances=1)
+
+
 def unschedule_watch(watch_id: int):
-    if scheduler.get_job(f"watch_{watch_id}"):
-        scheduler.remove_job(f"watch_{watch_id}")
+    for job_id in (f"watch_{watch_id}", f"check_{watch_id}"):
+        if scheduler.get_job(job_id):
+            scheduler.remove_job(job_id)
 
 
 def next_run(watch_id: int):

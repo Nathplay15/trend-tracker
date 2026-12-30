@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
 from ..database import get_db
-from ..models import Brief, Favorite, TrendItem, User, Watch
+from ..growth import RISING_WINDOW
+from ..models import Brief, Favorite, TrendItem, User, VideoSnapshot, Watch
 
 router = APIRouter(prefix="/api")
 
@@ -40,12 +41,14 @@ def item_dict(it: TrendItem, fav: bool = False, watch_name: str = "") -> dict:
     d = {c.name: getattr(it, c.name) for c in TrendItem.__table__.columns if c.name not in ("starred",)}
     d["embed_url"] = embed_url(it)
     d["is_favorite"] = fav
+    d["rising"] = bool(it.rising_at and it.rising_at >= datetime.utcnow() - RISING_WINDOW)
     d["watch_name"] = watch_name
     return d
 
 
 SORTS = {
     "score": TrendItem.score.desc(),
+    "growth": TrendItem.growth_day.desc(),
     "velocity": TrendItem.views_per_day.desc(),
     "views": TrendItem.views.desc(),
     "likes": TrendItem.likes.desc(),
@@ -65,6 +68,7 @@ def list_videos(
     favorites: bool = False,
     min_views: int = 0,
     new_only: bool = False,
+    rising: bool = False,
     offset: int = 0,
     limit: int = 48,
     user: User = Depends(get_current_user),
@@ -79,6 +83,8 @@ def list_videos(
         # "seen in the last X days": based on when the video was last collected
         since = datetime.utcnow() - timedelta(days=days)
         base = base.filter(TrendItem.scraped_at >= since)
+    if rising:
+        base = base.filter(TrendItem.rising_at >= datetime.utcnow() - RISING_WINDOW)
     if new_only:
         base = base.filter(TrendItem.first_seen_at >= datetime.utcnow() - timedelta(days=1))
     if source:
@@ -108,6 +114,12 @@ def list_videos(
         "facets": facets,
         "items": [item_dict(r, r.id in favs, names.get(r.watch_id, "")) for r in rows],
     }
+
+
+@router.get("/videos/{video_id}/history")
+def history(video_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(VideoSnapshot).filter(VideoSnapshot.video_id == video_id).order_by(VideoSnapshot.at).all()
+    return [{"at": s.at, "reach": s.reach, "likes": s.likes} for s in rows]
 
 
 @router.post("/videos/{video_id}/favorite")

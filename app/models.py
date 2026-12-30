@@ -80,6 +80,10 @@ class Watch(Base):
     scheduled_hour = Column(Integer, default=9)
     scheduled_minute = Column(Integer, default=0)
     telegram_chat_id = Column(String, default="")
+    # Light checks between two runs, to spot videos taking off
+    alerts_enabled = Column(Boolean, default=True)
+    alert_sensitivity = Column(String, default="normal")  # low | normal | high
+    check_hours = Column(Integer, default=3)
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow)
     last_run_at = Column(DateTime, nullable=True)
@@ -112,9 +116,25 @@ class TrendItem(Base):
     engagement = Column(Float, default=0)
     score = Column(Float, default=0, index=True)
     starred = Column(Boolean, default=False)  # legacy global favorite, replaced by Favorite
+    growth_day = Column(Float, default=0)     # views gained per day at the current pace
+    acceleration = Column(Float, default=0)   # current pace / average pace before
+    rising_at = Column(DateTime, nullable=True, index=True)  # last time it was taking off
+    rising_reason = Column(String, default="")  # growth | breakout
+    alerted_at = Column(DateTime, nullable=True)
     sent_at = Column(DateTime, nullable=True)
     scraped_at = Column(DateTime, default=utcnow, index=True)
     first_seen_at = Column(DateTime, default=utcnow)
+
+
+class VideoSnapshot(Base):
+    """Numbers of a video at a given time, to draw its curve and measure its growth."""
+    __tablename__ = "video_snapshots"
+    id = Column(Integer, primary_key=True)
+    video_id = Column(Integer, ForeignKey("trend_items.id"), index=True)
+    at = Column(DateTime, default=utcnow, index=True)
+    reach = Column(Integer, default=0)  # views, or an estimate when the platform hides them
+    views = Column(Integer, default=0)
+    likes = Column(Integer, default=0)
 
 
 class Favorite(Base):
@@ -147,6 +167,7 @@ class RunLog(Base):
     id = Column(Integer, primary_key=True, index=True)
     watch_id = Column(Integer, ForeignKey("watches.id"), index=True, nullable=True)
     triggered_by = Column(String, default="auto")
+    kind = Column(String, default="run")  # run | check
     started_at = Column(DateTime, default=utcnow)
     finished_at = Column(DateTime, nullable=True)
     status = Column(String, default="running")  # running | ok | error

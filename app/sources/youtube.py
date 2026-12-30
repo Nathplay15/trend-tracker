@@ -52,6 +52,16 @@ class YouTubeSource:
                 out[v["id"]] = v
         return out
 
+    def stats(self, urls: list[str]) -> dict[str, dict]:
+        """Fresh numbers for known Shorts (1 unit per 50 videos)."""
+        by_id = {u.rsplit("/", 1)[-1]: u for u in urls}
+        out = {}
+        for vid, v in self._videos(list(by_id)).items():
+            st = v.get("statistics", {})
+            out[by_id[vid]] = {"views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
+                               "comments": int(st.get("commentCount", 0))}
+        return out
+
     def _channel_subs(self, ids: list[str]) -> dict:
         out = {}
         for chunk in _chunks(list(set(ids))):

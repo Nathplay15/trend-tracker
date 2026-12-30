@@ -8,8 +8,9 @@ Three kinds of results (`source` field):
 """
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 
-from .models import AppSettings, Watch
+from .models import AppSettings, TrendItem, Watch
 from .scoring import (
     add_relative_to_creator, age_days, compile_blacklist, compute_score, is_blacklisted,
     is_self_promo, split_csv,
@@ -43,6 +44,68 @@ def platform_availability(settings: AppSettings) -> dict[str, dict]:
         "douyin": {"ok": apify, "note": "Apify" if apify else "Apify token required"},
         "xiaohongshu": {"ok": apify, "note": "Apify" if apify else "Apify token required"},
     }
+
+
+def _tiktok_profiles(artists: list[dict], log) -> list[dict]:
+    def fetch(a):
+        try:
+            return a, tiktok.profile_videos_ytdlp(a["name"], a["tiktok"])
+        except Exception as e:
+            return a, e
+
+    out = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for a, res in pool.map(fetch, [a for a in artists if a.get("tiktok")]):
+            if isinstance(res, Exception):
+                log(f"TikTok · @{a['tiktok']}: ERROR {res}")
+            else:
+                log(f"TikTok · @{a['tiktok']}: {len(res)} videos" + (" (empty account or wrong handle?)" if not res else ""))
+                out.extend(res)
+    return out
+
+
+def collect_light(watch: Watch, settings: AppSettings, db, log) -> tuple[list[dict], dict[str, dict]]:
+    """Cheap collection between two runs: no search quota, no paid scraper.
+
+    Returns the latest videos of the followed artists, and fresh numbers {url: stats} for
+    the recent YouTube and Bilibili videos already known.
+    """
+    artists, plats = get_artists(watch), enabled_platforms(watch)
+    raw: list[dict] = []
+    fresh: dict[str, dict] = {}
+
+    def known(platform: str, limit: int) -> list[str]:
+        seen = {it["url"] for it in raw}
+        since = datetime.utcnow() - timedelta(days=watch.max_age_days or 14)
+        rows = db.query(TrendItem.url).filter(
+            TrendItem.watch_id == watch.id, TrendItem.platform == platform, TrendItem.published_at >= since,
+        ).order_by(TrendItem.score.desc()).limit(limit)
+        return [u for (u,) in rows if u not in seen]
+
+    if "tiktok" in plats:
+        raw.extend(_tiktok_profiles(artists, log))
+
+    if "youtube" in plats and settings.youtube_api_key:
+        try:
+            yt = YouTubeSource(settings.youtube_api_key, db, log)
+            for a in artists:
+                raw.extend(yt.artist_shorts(a["name"], a.get("youtube", ""), watch.max_age_days or 14))
+            fresh.update(yt.stats(known("youtube", 150)))
+            log("YouTube: up to date")
+        except Exception as e:
+            log(f"YouTube: ERROR {e}")
+
+    if "bilibili" in plats:
+        try:
+            bili = BilibiliSource(log)
+            for a in artists:
+                if a.get("bilibili"):
+                    raw.extend(bili.artist_uploads(a["name"], a["bilibili"]))
+            fresh.update(bili.stats(known("bilibili", 40)))
+            log("Bilibili: up to date")
+        except Exception as e:
+            log(f"Bilibili: ERROR {e}")
+    return raw, fresh
 
 
 def collect(watch: Watch, settings: AppSettings, db, log) -> list[dict]:
@@ -81,21 +144,7 @@ def collect(watch: Watch, settings: AppSettings, db, log) -> list[dict]:
 
     # ---------- TikTok profiles (free, in parallel) ----------
     if "tiktok" in plats:
-        tt = [a for a in artists if a.get("tiktok")]
-
-        def _tt(a):
-            try:
-                return a, tiktok.profile_videos_ytdlp(a["name"], a["tiktok"])
-            except Exception as e:
-                return a, e
-
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for a, res in pool.map(_tt, tt):
-                if isinstance(res, Exception):
-                    log(f"TikTok · @{a['tiktok']}: ERROR {res}")
-                else:
-                    log(f"TikTok · @{a['tiktok']}: {len(res)} videos" + (" (empty account or wrong handle?)" if not res else ""))
-                    raw.extend(res)
+        raw.extend(_tiktok_profiles(artists, log))
 
     # ---------- Bilibili (free) ----------
     if "bilibili" in plats:
@@ -112,7 +161,7 @@ def collect(watch: Watch, settings: AppSettings, db, log) -> list[dict]:
         except Exception as e:
             log(f"Bilibili: ERROR {e}")
 
-    # ---------- Apify (payant) ----------
+    # ---------- Apify (paid) ----------
     if settings.apify_token:
         tok = settings.apify_token
         song_kw = [a["cn_keyword"] for a in artists if a.get("cn_keyword")][:5]

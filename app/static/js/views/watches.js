@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { lang, languageOptions, t, tn } from "../i18n.js";
+import { lang, languageOptions, locale, t, tn } from "../i18n.js";
 import { can, navigate, refreshWatches, state } from "../app.js";
 import {
   $, $$, ago, avatarColor, busy, confirmDialog, esc, fmt, icon, openMenu, PLATFORMS, pfDot, toast, when,
@@ -114,7 +114,10 @@ const EMPTY = {
   regions: "US,GB", min_followers: 0, max_followers: 1000000, max_age_days: 14, self_promo_only: true,
   blacklist_words: "", excluded_artists: "taylor swift,ed sheeran,billie eilish,the weeknd,dua lipa", top_n: 10,
   schedule_enabled: true, scheduled_hour: 9, scheduled_minute: 0, telegram_chat_id: "", language: "en",
+  alerts_enabled: true, alert_sensitivity: "normal", check_hours: 3,
 };
+
+const hours = n => new Intl.NumberFormat(locale, { style: "unit", unit: "hour", unitDisplay: "long" }).format(n);
 
 export async function renderWatchEditor(view, id) {
   const editable = can("editor");
@@ -128,7 +131,7 @@ export async function renderWatchEditor(view, id) {
 
   const sections = [
     ["general", t("General")], ["platforms", t("Platforms")], ["artists", t("Followed artists")],
-    ["west", t("Western discovery")], ["china", t("Chinese discovery")], ["filters", t("Filters")], ["delivery", t("Telegram recap")],
+    ["west", t("Western discovery")], ["china", t("Chinese discovery")], ["filters", t("Filters")], ["delivery", t("Telegram recap")], ["alerts", t("Take-off alerts")],
     ...(id ? [["history", t("History")]] : []),
   ];
 
@@ -229,6 +232,20 @@ export async function renderWatchEditor(view, id) {
           ${id && editable ? `<div><button type="button" class="btn btn-sm" id="test-tg">${icon("send", 14)}${t("Send a test message")}</button></div>` : ""}
         </section>
 
+        <section class="card card-body stack" id="s-alerts">
+          <div class="section-title"><h2>${t("Take-off alerts")}</h2>
+            <p class="muted small">${t("Light checks between two runs catch videos as they take off. They use neither Apify nor YouTube searches.")}</p></div>
+          <label class="switch"><input type="checkbox" id="f-alerts" ${w.alerts_enabled ? "checked" : ""} ${dis}><span class="track"></span>${t("Alert me when a video takes off")}</label>
+          <div class="grid-2">
+            <div class="field"><label for="f-every">${t("Check every")}</label>
+              <select class="select" id="f-every" ${dis}>${[1, 2, 3, 6, 12].map(n => `<option value="${n}" ${n === w.check_hours ? "selected" : ""}>${hours(n)}</option>`).join("")}</select></div>
+            <div class="field"><label for="f-sens">${t("Sensitivity")}</label>
+              <select class="select" id="f-sens" ${dis}>${[["low", t("Low: only the biggest")], ["normal", t("Normal")], ["high", t("High: more alerts")]]
+                .map(([v, l]) => `<option value="${v}" ${v === w.alert_sensitivity ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          </div>
+          <p class="hint">${t("Sent to this watch's Telegram chat, once per video.")}</p>
+        </section>
+
         ${id ? `<section class="card card-body stack" id="s-history">
           <div class="section-title"><h2>${t("Run history")}</h2></div><div id="runs"><div class="skeleton" style="height:80px"></div></div></section>` : ""}
 
@@ -283,6 +300,7 @@ export async function renderWatchEditor(view, id) {
       schedule_enabled: $("#f-sched").checked, scheduled_hour: hh || 0, scheduled_minute: mm || 0,
       top_n: Number($("#f-top").value) || 10, telegram_chat_id: $("#f-chat").value.trim(),
       language: $("#f-lang").value,
+      alerts_enabled: $("#f-alerts").checked, alert_sensitivity: $("#f-sens").value, check_hours: Number($("#f-every").value),
     };
   }
 

@@ -7,6 +7,8 @@ them into video ideas for your artists.
 - **Watches**: follow an artist or a style, each with its own platforms, keywords, filters and
   daily Telegram recap.
 - **Outperformance score**: videos are ranked against the creator's usual numbers, not by raw likes.
+- **Take-off alerts**: light checks every few hours follow the view curves and warn you on Telegram as
+  soon as a video takes off, once per video.
 - **AI video ideas** (optional): Claude suggests 5 concrete ideas on every run.
 - **Teams**: accounts, roles, personal favorites, shared watches.
 - **6 languages**: English, French, Simplified Chinese, Brazilian Portuguese, Italian, Spanish.
@@ -38,6 +40,12 @@ Each watch collects three kinds of videos:
 - **Discovery**: new creators found through keywords and hashtags.
 
 **Score** = views per day × (views / the creator's usual views, or views / followers) × engagement.
+
+**Taking off** = a video gaining views at least 2× faster than before (and at least 10,000 more), or
+less than 2 days old and already at 5× the creator's usual views. The sensitivity is set per watch.
+Checks cover the followed artists (TikTok, YouTube, Bilibili) and the recent YouTube and Bilibili
+videos already found. They use neither Apify nor YouTube searches: Instagram, Douyin, Xiaohongshu
+and TikTok hashtag videos are only measured on full runs.
 
 ## Roles
 

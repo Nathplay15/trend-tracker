@@ -61,14 +61,19 @@ def add_relative_to_creator(items: list[dict]) -> None:
             i["vs_median"] = round(reach(i) / med, 2)
 
 
+def reach_of(views, likes=0, comments=0, shares=0, saves=0) -> int:
+    """Views, or an estimate when the platform does not expose them."""
+    # Xiaohongshu (and sometimes Douyin) hides views: ~1 interaction per 20 views on
+    # average for short content
+    return views or sum(n or 0 for n in (likes, comments, shares, saves)) * 20
+
+
 def compute_score(it: dict) -> None:
     views = max(it.get("views") or 0, 0)
     likes, comments = it.get("likes") or 0, it.get("comments") or 0
     shares, saves = it.get("shares") or 0, it.get("saves") or 0
     days = age_days(it.get("published_at"))
-    # Xiaohongshu (and sometimes Douyin) does not expose views: we estimate them from
-    # interactions (~1 interaction per 20 views on average for short content)
-    reach = views or (likes + comments + shares + saves) * 20
+    reach = reach_of(views, likes, comments, shares, saves)
     vpd = reach / days
     subs = it.get("creator_subscribers") or 0
     ratio = reach / max(subs, 500) if subs else 0

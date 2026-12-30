@@ -1,5 +1,6 @@
 import { api } from "../api.js";
 import { locale, t, tn } from "../i18n.js";
+import { growthChart } from "../chart.js";
 import { can, navigate, refreshWatches, setCurrentWatch, state } from "../app.js";
 import {
   $, $$, ago, busy, debounce, esc, fmt, icon, openModal, PLATFORMS, pfBadge, pfDot, SOURCES, toast, when,
@@ -8,7 +9,7 @@ import {
 const PAGE = 48;
 let pollTimer = null;
 
-const DEFAULTS = { pf: "", src: "", days: "7", sort: "score", q: "", view: "grid" };
+const DEFAULTS = { pf: "", src: "", days: "7", sort: "score", q: "", view: "grid", up: "" };
 
 function readFilters(params) {
   const f = { ...DEFAULTS };
@@ -83,7 +84,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
             .map(([v, l]) => `<option value="${v}" ${f.days === v ? "selected" : ""}>${l}</option>`).join("")}
         </select>`}
         <select class="select" id="sort" aria-label="${t("Sort")}">
-          ${[["score", t("Outperformance")], ["velocity", t("Views per day")], ["views", t("Total views")], ["likes", t("Likes")], ["recent", t("Recently published")], ["new", t("Newly found")]]
+          ${[["score", t("Outperformance")], ["growth", t("Growth")], ["velocity", t("Views per day")], ["views", t("Total views")], ["likes", t("Likes")], ["recent", t("Recently published")], ["new", t("Newly found")]]
             .map(([v, l]) => `<option value="${v}" ${f.sort === v ? "selected" : ""}>${l}</option>`).join("")}
         </select>
         <div class="segmented" id="viewmode" aria-label="${t("Layout")}">
@@ -118,7 +119,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
       const data = await api("/api/videos", {
         query: {
           watch_id: watchId || "", platforms: f.pf, source: f.src, days: f.days, q: f.q, sort: f.sort,
-          favorites: favorites ? "true" : "", offset, limit: PAGE,
+          favorites: favorites ? "true" : "", rising: f.up ? "true" : "", offset, limit: PAGE,
         },
       });
       if (!isCurrent()) return;
@@ -141,6 +142,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
     const active = new Set(f.pf ? f.pf.split(",") : []);
     const groups = ["west", "cn"];
     $("#pf-chips").innerHTML =
+      `<button class="chip rise ${f.up ? "active" : ""}" data-up aria-pressed="${!!f.up}">${icon("trend", 13)}${t("Taking off")}</button><span style="width:1px;background:var(--border);margin:4px 4px"></span>` +
       `<button class="chip ${!active.size ? "active" : ""}" data-pf="">${t("All")} <span class="n">${fmt(total)}</span></button>` +
       groups.map(g => Object.entries(PLATFORMS).filter(([, p]) => p.region === g).map(([k, p]) => {
         const n = facets?.[k] || 0;
@@ -179,6 +181,7 @@ export async function renderExplore(view, { params, favorites = false, isCurrent
   $("#days")?.addEventListener("change", e => { f.days = e.target.value; sync(); load(); });
   $("#sort").onchange = e => { f.sort = e.target.value; sync(); load(); };
   $("#pf-chips").onclick = e => {
+    if (e.target.closest("[data-up]")) { f.up = f.up ? "" : "1"; sync(); load(); return; }
     const b = e.target.closest("[data-pf]"); if (!b) return;
     const set = new Set(f.pf ? f.pf.split(",") : []);
     const k = b.dataset.pf;
@@ -221,10 +224,9 @@ function kpisHtml(w) {
     : !last ? `<span class="badge">${t("Never run")}</span>`
     : last.status === "ok" ? `<span class="badge success"><span class="dot"></span>OK</span>`
     : `<span class="badge danger"><span class="dot"></span>${t("Error")}</span>`;
-  const plats = Object.keys(w.counts || {}).length;
   return `<div class="kpis">
-    <div class="card kpi"><span class="label">${t("Videos stored")}</span><span class="value">${fmt(w.total)}</span><span class="sub">${tn("{n} platform with results", "{n} platforms with results", plats)}</span></div>
-    <div class="card kpi"><span class="label">${t("New (24 h)")}</span><span class="value">${fmt(w.new_24h)}</span><span class="sub">${t("found in the last 24 hours")}</span></div>
+    <div class="card kpi"><span class="label">${t("Taking off")}</span><span class="value" ${w.rising ? `style="color:var(--hot)"` : ""}>${fmt(w.rising)}</span><span class="sub">${w.last_check ? t("Last check: {date}", { date: ago(w.last_check) }) : t("No check yet")}</span></div>
+    <div class="card kpi"><span class="label">${t("New (24 h)")}</span><span class="value">${fmt(w.new_24h)}</span><span class="sub">${t("{n} videos stored", { n: fmt(w.total) })}</span></div>
     <div class="card kpi"><span class="label">${t("Last run")}</span><span class="value" style="font-size:16px;margin:5px 0 3px">${status}</span><span class="sub">${last ? ago(last.finished_at || last.started_at) + (last.found ? ` · ${tn("{n} video", "{n} videos", last.found, fmt(last.found))}` : "") : "—"}</span></div>
     <div class="card kpi"><span class="label">${t("Next recap")}</span><span class="value" style="font-size:16px;margin:5px 0 3px">${w.schedule_enabled ? icon("clock") + " " + String(w.scheduled_hour).padStart(2, "0") + ":" + String(w.scheduled_minute).padStart(2, "0") : t("Disabled")}</span><span class="sub">${w.next_run ? when(w.next_run) : t("manual runs only")}</span></div>
   </div>`;
@@ -240,7 +242,7 @@ function noWatchHtml() {
 function emptyHtml(watch, favorites, f) {
   if (favorites) return `<div class="card empty"><div class="icon">${icon("star", 20)}</div><h2>${t("No favorites")}</h2>
     <p class="muted">${t("Click the star on a video to keep it here.")}</p></div>`;
-  const filtered = f.q || f.pf || f.src || f.days !== "0";
+  const filtered = f.up || f.q || f.pf || f.src || f.days !== "0";
   return `<div class="card empty"><div class="icon">${icon("search", 20)}</div>
     <h2>${filtered ? t("No videos match these filters") : t("No videos yet")}</h2>
     <p class="muted">${filtered ? t("Widen the period or remove filters.") : watch && can("editor") ? t("Start a first run with the Run button.") : t("Results will appear after the next run.")}</p></div>`;
@@ -255,6 +257,11 @@ function perfLabel(i) {
   if (i.vs_median && i.vs_median >= 1.5) return t("{n}× their usual", { n: fmt(i.vs_median) });
   if (i.follower_ratio && i.follower_ratio >= 0.5) return t("{n}× their followers", { n: fmt(i.follower_ratio) });
   return "";
+}
+
+function riseBadge(i) {
+  const pace = i.rising_reason === "growth" ? "+" + t("{n}/day", { n: fmt(i.growth_day) }) : t("Taking off");
+  return `<span class="rise-badge" title="${t("Taking off")}">${icon("trend", 12)}${pace}</span>`;
 }
 
 function reachHtml(i) {
@@ -272,6 +279,7 @@ function cardHtml(i) {
       ${i.thumbnail ? `<img src="${esc(i.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
       <span class="tl ov-badge">${pfDot(i.platform)}${esc(PLATFORMS[i.platform]?.label || i.platform)}</span>
       <span class="tr score-badge ${hot ? "hot" : ""}" title="${t("Outperformance score")}">${(i.score || 0).toFixed(1)}</span>
+      ${i.rising ? riseBadge(i) : ""}
       <div class="bl">${reachHtml(i)}</div>
     </div>
     <div class="vbody">
@@ -301,7 +309,7 @@ function listHtml(items, showWatch) {
       <td class="num">${i.views ? fmt(i.views) : "—"}</td>
       <td class="num">${fmt(i.views_per_day)}</td>
       <td class="num">${fmt(i.likes)}</td>
-      <td class="perf small nowrap">${perfLabel(i)}</td>
+      <td class="perf small nowrap">${i.rising ? riseBadge(i) + " " : ""}${perfLabel(i)}</td>
       <td class="small muted nowrap">${i.published_at ? ago(i.published_at) : "—"}</td>
       <td><button class="fav-btn ${i.is_favorite ? "on" : ""}" data-fav="${i.id}" aria-label="${t("Favorite")}">${icon("star", 15)}</button></td>
     </tr>`).join("")}</tbody></table></div>`;
@@ -348,6 +356,8 @@ function openVideo(i, items, rerender) {
           ${metric(fmt(i.saves || i.shares), i.saves ? t("Saves") : t("Shares"))}
         </div>
         ${!i.views ? `<p class="hint">* ${t("Estimated from interactions: {platform} does not publish view counts.", { platform: esc(PLATFORMS[i.platform]?.label) })}</p>` : ""}
+        ${i.rising ? `<div class="row wrap">${riseBadge(i)}${i.rising_reason === "growth" && i.acceleration ? `<span class="small">${t("{n}× faster than before", { n: fmt(i.acceleration) })}</span>` : ""}</div>` : ""}
+        <div class="stack-sm"><span class="label">${i.views ? t("View growth") : t("View growth (estimated)")}</span><div data-chart style="min-height:20px"></div></div>
         ${perf ? `<div class="callout info">${icon("trend")}<div><strong>${perf}</strong> — ${t("this video does much better than usual for this creator: the format or the hook is worth studying.")}</div></div>` : ""}
         ${i.sound && !/^original sound/i.test(i.sound) ? `<div class="row">${icon("music")}<span>${esc(i.sound)}</span></div>` : ""}
         ${i.caption ? `<div class="stack-sm"><span class="label">${t("Caption")}</span><div class="caption-box">${esc(i.caption)}</div>
@@ -364,6 +374,8 @@ function openVideo(i, items, rerender) {
         </div>
       </div>`,
     onMount: m => {
+      const chart = m.querySelector("[data-chart]");
+      api(`/api/videos/${i.id}/history`).then(h => { if (chart.isConnected) growthChart(chart, h); }).catch(() => {});
       m.querySelector("[data-copy]").onclick = async () => {
         try { await navigator.clipboard.writeText(i.url); toast(t("Link copied")); } catch { toast(t("Could not copy"), "error"); }
       };

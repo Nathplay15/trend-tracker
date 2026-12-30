@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user, require_role
 from ..database import get_db
+from ..growth import RISING_WINDOW
 from ..i18n import tr
-from ..models import PLATFORMS, AppSettings, Brief, Favorite, RunLog, TrendItem, User, Watch
+from ..models import PLATFORMS, AppSettings, Brief, Favorite, RunLog, TrendItem, User, VideoSnapshot, Watch
 from ..scheduler import is_running, next_run, run_in_background, schedule_watch, unschedule_watch
 from ..scraper import get_artists, platform_availability
 from ..telegram_bot import send_message
@@ -21,7 +22,8 @@ router = APIRouter(prefix="/api")
 
 FIELDS = ("name", "description", "yt_queries", "hashtags", "cn_keywords", "regions", "min_followers",
           "max_followers", "max_age_days", "self_promo_only", "blacklist_words", "excluded_artists", "top_n",
-          "schedule_enabled", "scheduled_hour", "scheduled_minute", "telegram_chat_id", "language")
+          "schedule_enabled", "scheduled_hour", "scheduled_minute", "telegram_chat_id", "language",
+          "alerts_enabled", "alert_sensitivity", "check_hours")
 
 
 class ArtistIn(BaseModel):
@@ -53,6 +55,9 @@ class WatchIn(BaseModel):
     scheduled_hour: int = Field(9, ge=0, le=23)
     scheduled_minute: int = Field(0, ge=0, le=59)
     telegram_chat_id: str = ""
+    alerts_enabled: bool = True
+    alert_sensitivity: Literal["low", "normal", "high"] = "normal"
+    check_hours: Literal[1, 2, 3, 6, 12] = 3
     language: Literal["en", "fr", "zh", "pt", "it", "es"] = "en"
 
 
@@ -64,7 +69,7 @@ def _clean_handle(v: str) -> str:
 
 def watch_dict(w: Watch, db: Session, full: bool = False) -> dict:
     owner = db.get(User, w.owner_id) if w.owner_id else None
-    last = db.query(RunLog).filter(RunLog.watch_id == w.id).order_by(RunLog.id.desc()).first()
+    last = db.query(RunLog).filter(RunLog.watch_id == w.id, RunLog.kind == "run").order_by(RunLog.id.desc()).first()
     counts = dict(db.query(TrendItem.platform, func.count()).filter(TrendItem.watch_id == w.id)
                   .group_by(TrendItem.platform).all())
     nr = next_run(w.id)
@@ -76,6 +81,10 @@ def watch_dict(w: Watch, db: Session, full: bool = False) -> dict:
         "counts": counts, "total": sum(counts.values()),
         "new_24h": db.query(TrendItem).filter(TrendItem.watch_id == w.id,
                                                TrendItem.first_seen_at >= datetime.utcnow() - timedelta(days=1)).count(),
+        "rising": db.query(TrendItem).filter(TrendItem.watch_id == w.id,
+                                             TrendItem.rising_at >= datetime.utcnow() - RISING_WINDOW).count(),
+        "last_check": db.query(func.max(VideoSnapshot.at)).join(TrendItem, TrendItem.id == VideoSnapshot.video_id)
+                        .filter(TrendItem.watch_id == w.id).scalar(),
         "running": is_running(w.id),
         "next_run": nr.isoformat() if nr else None,
         "last_run": None if not last else {
@@ -162,6 +171,7 @@ def duplicate_watch(watch_id: int, user: User = Depends(require_role("editor")),
         setattr(w, f, getattr(src, f))
     w.name = f"{src.name} (copy)"[:80]
     w.schedule_enabled = False
+    w.alerts_enabled = False
     db.add(w)
     db.commit()
     return watch_dict(w, db, full=True)
@@ -179,6 +189,7 @@ def delete_watch(watch_id: int, user: User = Depends(require_role("editor")), db
     ids = [i for (i,) in db.query(TrendItem.id).filter(TrendItem.watch_id == w.id)]
     if ids:
         db.query(Favorite).filter(Favorite.video_id.in_(ids)).delete(synchronize_session=False)
+        db.query(VideoSnapshot).filter(VideoSnapshot.video_id.in_(ids)).delete(synchronize_session=False)
     for model in (TrendItem, Brief, RunLog):
         db.query(model).filter(model.watch_id == w.id).delete(synchronize_session=False)
     unschedule_watch(w.id)
@@ -199,7 +210,7 @@ def run_now(watch_id: int, telegram: bool = True, user: User = Depends(require_r
 
 @router.get("/watches/{watch_id}/runs")
 def runs(watch_id: int, limit: int = 10, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(RunLog).filter(RunLog.watch_id == watch_id).order_by(RunLog.id.desc()).limit(min(limit, 50))
+    rows = db.query(RunLog).filter(RunLog.watch_id == watch_id, RunLog.kind == "run").order_by(RunLog.id.desc()).limit(min(limit, 50))
     return {
         "running": is_running(watch_id),
         "runs": [{"id": r.id, "status": r.status, "started_at": r.started_at, "finished_at": r.finished_at,

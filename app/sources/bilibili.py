@@ -8,6 +8,7 @@ from .common import clean_text, from_ts, https, parse_count
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/130.0 Safari/537.36")
 SEARCH = "https://api.bilibili.com/x/web-interface/search/type"
+VIEW = "https://api.bilibili.com/x/web-interface/view"
 
 
 class BilibiliSource:
@@ -66,3 +67,19 @@ class BilibiliSource:
         """Most viewed recent videos for a keyword (an artist's song or a theme)."""
         results = self._search(keyword, "click", max_age_days)
         return [self._to_item(v, source) for v in results if v.get("bvid")]
+
+    def stats(self, urls: list[str]) -> dict[str, dict]:
+        """Fresh numbers for known videos."""
+        out = {}
+        for url in urls:
+            data = self.s.get(VIEW, params={"bvid": url.rsplit("/", 1)[-1]}, timeout=20).json()
+            if data.get("code") == -412:
+                self.log(f"Bilibili: rate limited after {len(out)} videos")
+                break
+            st = (data.get("data") or {}).get("stat")
+            if st:
+                out[url] = {"views": parse_count(st.get("view")), "likes": parse_count(st.get("like")),
+                            "comments": parse_count(st.get("reply")), "shares": parse_count(st.get("share")),
+                            "saves": parse_count(st.get("favorite"))}
+            time.sleep(0.4)
+        return out

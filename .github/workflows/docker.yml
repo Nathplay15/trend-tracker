@@ -39,6 +39,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Run the tests
+        run: docker run --rm -v "$PWD/tests:/app/tests:ro" trend-tracker:test python -m unittest discover tests
+
       # Nothing is published if the app does not start: servers update themselves
       - name: Check that the app starts and sign-in works
         run: |
