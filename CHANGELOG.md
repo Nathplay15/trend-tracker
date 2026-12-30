@@ -3,9 +3,11 @@
 Versions follow `MAJOR.MINOR.PATCH`: PATCH for fixes, MINOR for new features, MAJOR when an update
 needs something from you.
 
-## 1.1.2 - 2026-12-30
+## 1.2.0 - 2026-12-30
 
 ### New
+- Backup AI model: when the first one is overloaded or has reached its limit, the second one answers.
+- AI use of the month in the settings: requests, tokens and estimated cost, per model and per kind of work.
 - Ask the Telegram bot questions about the trends, the plans or a video: the AI answers from the data of the watch.
 
 ### Fixed

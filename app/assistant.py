@@ -144,9 +144,8 @@ def answer(db, settings: AppSettings, watch: Watch, question: str, turns=(), quo
     """The answer, and the videos it cites by number."""
     question = question[:MAX_QUESTION]
     # A model at home (http) has a short memory: fewer videos, better read
-    local = settings.ai_provider == "openai" and (settings.ai_base_url or "").startswith("http://")
     # "And on TikTok?" only makes sense with the previous question
-    facts, shown = data(db, watch, " ".join([*(q for q, _ in turns[-1:]), question]), focus, 4 if local else 12)
+    facts, shown = data(db, watch, " ".join([*(q for q, _ in turns[-1:]), question]), focus, 4 if ai.is_local(settings) else 12)
     # The numbers change from one question to the next
     history = "\n\n".join(f"Question: {q}\nAnswer: {re.sub(r' ?[[][0-9, ]+[]]', '', a)}" for q, a in turns)
     prompt = facts
@@ -157,6 +156,6 @@ def answer(db, settings: AppSettings, watch: Watch, question: str, turns=(), quo
     if focus:
         prompt += "\n\nThe question is about video [1]."
     text = ai.complete(settings, SYSTEM.replace("{language}", LANGUAGES.get(watch.language, "English")),
-                       f"{prompt}\n\n<question>\n{question}\n</question>")[:6000]
+                       f"{prompt}\n\n<question>\n{question}\n</question>", task="question")[:6000]
     cited = Counter(int(n) for group in re.findall(r"\[([\d, ]+)\]", text) for n in re.findall(r"\d+", group))
     return text, {n: shown[n - 1] for n in cited if 1 <= n <= len(shown)}

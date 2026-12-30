@@ -71,7 +71,7 @@ def generate_brief(settings, watch_name: str, artist_profile: str, items: list, 
         f"<outperforming_videos>\n{listing}\n</outperforming_videos>\n\n"
         f"<recurring_sounds>\n{sound_txt}\n</recurring_sounds>\n\n{FORMAT}"
     )
-    return ai.complete(settings, SYSTEM.replace("{language}", LANGUAGES.get(language, "English")), prompt)
+    return ai.complete(settings, SYSTEM.replace("{language}", LANGUAGES.get(language, "English")), prompt, task="ideas")
 
 
 PLAN_SYSTEM = """You are the creative director of a music artist. From a video that works and the team's \
@@ -98,4 +98,4 @@ def shooting_plan(settings, watch, title: str, notes: str, video, analysis: str 
         inspiration += f"\n\nWhy it works:\n{analysis}"
     prompt = (f"<artist>\n{(watch.description or '').strip() or '(no description provided)'}\n</artist>\n\n"
               f"<inspiration>\n{inspiration}\n</inspiration>\n\n<idea>\n{title}\n{notes}\n</idea>\n\n{PLAN_FORMAT}")
-    return ai.complete(settings, PLAN_SYSTEM.replace("{language}", LANGUAGES.get(watch.language, "English")), prompt)
+    return ai.complete(settings, PLAN_SYSTEM.replace("{language}", LANGUAGES.get(watch.language, "English")), prompt, task="plan")

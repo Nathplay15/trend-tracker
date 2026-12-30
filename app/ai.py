@@ -13,7 +13,7 @@ import time
 import anthropic
 import requests
 
-from . import chatgpt
+from . import chatgpt, usage
 
 CLAUDE_MODEL = "claude-opus-5-5"
 TIMEOUT_S = 300  # local models can be slow
@@ -26,6 +26,7 @@ NOT_TEXT = re.compile(r"(^|[-_/.])(embed\w*|image\w*|imagen|veo|sora|lyria|tts|a
 
 class AIError(RuntimeError):
     refused_input = False  # the server refused the request itself (HTTP 4xx), e.g. pictures
+    model_problem = False  # another model of the same server may answer
 
 
 def ready(settings) -> bool:
@@ -62,11 +63,19 @@ def _data_url(image: bytes) -> str:
     return f"data:{_media_type(image)};base64,{base64.b64encode(image).decode()}"
 
 
-def complete(settings, system: str, prompt: str, images: list[bytes] = ()) -> str:
+def is_local(settings) -> bool:
+    """A server at home, such as Ollama."""
+    return settings.ai_provider == "openai" and (settings.ai_base_url or "").startswith("http://")
+
+
+def complete(settings, system: str, prompt: str, images: list[bytes] = (), task: str = "other", model: str = "") -> str:
+    """task: for the usage statistics. model: only this one, without the backup (OpenAI format)."""
     if not ready(settings):
         raise AIError("No AI is configured")
-    ask = {"openai": _openai, "chatgpt": _chatgpt}.get(settings.ai_provider, _claude)
-    text = ask(settings, system, prompt, images)
+    if settings.ai_provider == "openai":
+        text = _openai(settings, system, prompt, images, task, model)
+    else:
+        text = (_chatgpt if settings.ai_provider == "chatgpt" else _claude)(settings, system, prompt, images, task)
     # Local reasoning models write their thoughts before the answer
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
     if not text:
@@ -74,11 +83,12 @@ def complete(settings, system: str, prompt: str, images: list[bytes] = ()) -> st
     return text
 
 
-def _claude(settings, system: str, prompt: str, images) -> str:
+def _claude(settings, system: str, prompt: str, images, task: str) -> str:
     content = [{"type": "image", "source": {"type": "base64", "media_type": _media_type(i), "data": base64.b64encode(i).decode()}}
                for i in images]
+    model = settings.ai_model if (settings.ai_model or "").startswith("claude-") else CLAUDE_MODEL
     resp = anthropic.Anthropic(api_key=settings.anthropic_api_key).beta.messages.create(
-        model=settings.ai_model if (settings.ai_model or "").startswith("claude-") else CLAUDE_MODEL,
+        model=model,
         max_tokens=16000,
         system=system,
         output_config={"effort": "medium"},
@@ -86,13 +96,14 @@ def _claude(settings, system: str, prompt: str, images) -> str:
         fallbacks="default",
         messages=[{"role": "user", "content": [*content, {"type": "text", "text": prompt}]}],
     )
+    usage.add("claude", model, task, resp.usage.input_tokens or 0, resp.usage.output_tokens or 0)
     if resp.stop_reason == "refusal":
         raise AIError("The AI declined to answer")
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
-def _request(settings, method: str, path: str, timeout: int, **kw) -> requests.Response:
-    for wait in (*RETRY_AFTER_S, None):
+def _request(settings, method: str, path: str, timeout: int, waits=RETRY_AFTER_S, **kw) -> requests.Response:
+    for wait in (*waits, None):
         r = _send(settings, method, path, timeout, **kw)
         if r.status_code not in BUSY or wait is None:
             break
@@ -104,20 +115,27 @@ def _request(settings, method: str, path: str, timeout: int, **kw) -> requests.R
     if r.status_code == 401 or (r.status_code == 400 and re.search(r"(api|auth).?key", detail, re.I)):
         raise AIError("The API key is not valid: copy it again")
     if r.status_code in BUSY:
-        raise AIError("The AI is overloaded for now: try again in a few minutes, or choose another model")
+        raise _model_error("The AI is overloaded for now: try again in a few minutes, or choose another model")
     if r.status_code == 429:
-        raise AIError("The usage limit of this AI is reached: try again later, or choose another model")
+        raise _model_error("The usage limit of this AI is reached: try again later, or choose another model")
     error = AIError(f"AI server HTTP {r.status_code}: {detail[:200]}")
     # Ollama answers 500 when a model cannot read pictures
     error.refused_input = r.status_code in (400, 404, 415, 422, 500)
+    error.model_problem = r.status_code == 404  # retired model
     raise error
+
+
+def _model_error(text: str) -> AIError:
+    error = AIError(text)
+    error.model_problem = True
+    return error
 
 
 def _send(settings, method: str, path: str, timeout: int, **kw) -> requests.Response:
     try:
         return requests.request(method, _url(settings, path), headers=_headers(settings), timeout=timeout, **kw)
     except requests.Timeout:
-        raise AIError("The AI server took too long to answer") from None
+        raise _model_error("The AI server took too long to answer") from None
     except (requests.exceptions.InvalidHeader, UnicodeError):
         raise AIError("The API key is not valid: copy it again") from None
     except requests.RequestException as e:
@@ -137,23 +155,47 @@ def _detail(r: requests.Response) -> str:
         return r.text
 
 
-def _openai(settings, system: str, prompt: str, images) -> str:
+def _openai(settings, system: str, prompt: str, images, task: str, only: str = "") -> str:
+    """Asks the model, then the backup one when the first is overloaded, at its limit or retired."""
+    backup = getattr(settings, "ai_backup_model", "") or ""
+    if only or not backup or backup == settings.ai_model:
+        return _ask(settings, only or settings.ai_model, system, prompt, images, task)
+    try:
+        if (text := _ask(settings, settings.ai_model, system, prompt, images, task, RETRY_AFTER_S[:1])).strip():
+            return text
+    except AIError as e:
+        if not e.model_problem:
+            raise
+        print(f"[ai] {settings.ai_model} did not answer, {backup} is asked instead: {e}", flush=True)
+    return _ask(settings, backup, system, prompt, images, task)
+
+
+def _ask(settings, model: str, system: str, prompt: str, images, task: str, waits=RETRY_AFTER_S) -> str:
     content = prompt if not images else [
         *({"type": "image_url", "image_url": {"url": _data_url(i)}} for i in images),
         {"type": "text", "text": prompt}]
-    r = _request(settings, "POST", "/chat/completions", TIMEOUT_S, json={
-        "model": settings.ai_model,
+    r = _request(settings, "POST", "/chat/completions", TIMEOUT_S, waits, json={
+        "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
     })
     try:
-        return r.json()["choices"][0]["message"]["content"] or ""
+        data = r.json()
+        text = data["choices"][0]["message"]["content"] or ""
     except (ValueError, KeyError, IndexError, TypeError):
         raise AIError("Unexpected answer from the AI server") from None
+    count = data.get("usage") or {}
+    asked = count.get("prompt_tokens") or 0
+    # Google leaves the thoughts out of completion_tokens, but they are paid
+    answered = max(count.get("completion_tokens") or 0, (count.get("total_tokens") or 0) - asked)
+    usage.add("local" if is_local(settings) else "api", model, task, asked, answered)
+    return text
 
 
-def _chatgpt(settings, system: str, prompt: str, images) -> str:
+def _chatgpt(settings, system: str, prompt: str, images, task: str) -> str:
     try:
-        return chatgpt.complete(settings.ai_model, system, prompt, [_data_url(i) for i in images])
+        text = chatgpt.complete(settings.ai_model, system, prompt, [_data_url(i) for i in images])
+        usage.add("chatgpt", settings.ai_model or "ChatGPT", task)
+        return text
     except chatgpt.ChatGPTError as e:
         error = AIError(str(e))
         error.refused_input = e.refused_input

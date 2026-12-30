@@ -62,7 +62,7 @@ def classify_new(db, settings, items: list[TrendItem], log):
             for i in range(0, min(len(left), AI_MAX), AI_BATCH):
                 batch = left[i:i + AI_BATCH]
                 lines = "\n".join(f"{n}. {(it.caption or it.title or '')[:200]!r}" for n, it in enumerate(batch, 1))
-                answer = ai.parse_json_object(ai.complete(settings, SYSTEM, lines))
+                answer = ai.parse_json_object(ai.complete(settings, SYSTEM, lines, task="formats"))
                 for n, it in enumerate(batch, 1):
                     name = str(answer.get(str(n), "")).strip().lower()
                     it.format = name if name in FORMATS else "other"

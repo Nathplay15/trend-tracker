@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { t } from "../i18n.js";
+import { locale, t, tn } from "../i18n.js";
 import { state } from "../app.js";
 import { $, $$, ago, busy, esc, fmt, icon, PLATFORMS, pfDot, toast } from "../ui.js";
 
@@ -8,7 +8,7 @@ const PROVIDERS = {
   chatgpt: { label: "ChatGPT (Plus, Pro…)" },
   ollama: { label: "Ollama", url: "http://host.docker.internal:11434/v1", local: true },
   openai: { label: "OpenAI", url: "https://api.openai.com/v1" },
-  gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash" },
+  gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", backup: "gemini-3.5-flash-lite" },
   mistral: { label: "Mistral", url: "https://api.mistral.ai/v1" },
   deepseek: { label: "DeepSeek", url: "https://api.deepseek.com/v1" },
   muse: { label: "Muse (Meta)", url: "https://api.meta.ai/v1", model: "muse-spark-1.3" },
@@ -36,6 +36,27 @@ const apiKeys = () => [
     help: t("One bot for the whole team; each watch chooses its chat. Create it with {link} → /newbot.", { link: link("https://t.me/BotFather", "@BotFather") }),
   },
 ];
+
+const TASKS = () => ({
+  ideas: t("Video ideas"), plan: t("Shooting plans"), formats: t("Formats"), analysis: t("Why it works"), question: t("Questions on Telegram"), test: t("Tests"),
+});
+
+function usageHtml(months) {
+  if (!months.length) return "";
+  const usd = n => new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: n && n < 0.1 ? 3 : 2 }).format(n);
+  const cost = g => !g.cost && g.provider === "chatgpt" ? t("Included") : !g.cost && g.provider === "local" ? t("Free") : g.cost === null ? "—" : usd(g.cost);
+  const name = m => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
+  const [now, ...before] = months, tasks = TASKS();
+  const rows = (list, label) => list.map(g => `<tr><td>${esc(label(g.name))}</td><td class="num">${fmt(g.requests)}</td><td class="num">${g.tokens ? fmt(g.tokens) : "—"}</td><td class="num">${cost(g)}</td></tr>`).join("");
+  return `<details><summary class="small"><strong>${t("AI use")}</strong> · ${esc(name(now.month))} · ${tn("{n} request", "{n} requests", now.requests)}${now.cost ? ` · ≈ ${usd(now.cost)}` : ""}</summary>
+    <div class="stack" style="gap:12px;margin-top:12px">
+      <div class="table-wrap"><table class="table"><thead><tr><th>${t("Model")}</th><th class="num">${t("Requests")}</th><th class="num">${t("Tokens")}</th><th class="num">${t("Cost")}</th></tr></thead>
+        <tbody>${rows(now.models, n => n)}</tbody></table></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>${t("Used for")}</th><th class="num">${t("Requests")}</th><th class="num">${t("Tokens")}</th><th class="num">${t("Cost")}</th></tr></thead>
+        <tbody>${rows(now.tasks, n => tasks[n] || t("Other"))}</tbody></table></div>
+      ${before.length ? `<p class="small muted">${before.map(m => `${esc(name(m.month))}: ${tn("{n} request", "{n} requests", m.requests)}, ≈ ${usd(m.cost)}`).join(" · ")}</p>` : ""}
+      <p class="hint">${t("Estimate at the public prices. On a free plan, such as Gemini's, you pay nothing.")} ${now.partial ? t("The price of some models is unknown.") : ""}</p></div></details>`;
+}
 
 export async function renderSettings(view) {
   const [s, platforms] = await Promise.all([api("/api/settings"), api("/api/platforms")]);
@@ -100,7 +121,9 @@ export async function renderSettings(view) {
           ${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join("")}<option value="custom">${t("Other (OpenAI-compatible)")}</option></select></div>
         <div class="field" data-key-field><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="new-password"></div>
         <div class="field" data-compat><label for="ai-url">${t("Server address")}</label><input class="input" id="ai-url" type="url" value="${esc(s.ai_base_url)}"></div>
-        <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" value="${esc(s.ai_model)}"><select class="select" id="ai-pick" aria-label="${t("Model")}" hidden></select></div></div>
+        <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" value="${esc(s.ai_model)}"><select class="select" id="ai-pick" aria-label="${t("Model")}" hidden></select></div>
+        <div class="field" data-compat><label for="ai-backup">${t("Backup model (optional)")}</label><input class="input" id="ai-backup" value="${esc(s.ai_backup_model)}"><select class="select" id="ai-backup-pick" aria-label="${t("Backup model (optional)")}" hidden></select>
+          <span class="hint">${t("Answers when the first model is overloaded or has reached its limit. Same provider, same key.")}</span></div></div>
       <div class="stack" style="gap:12px" id="gpt" hidden>
         <p class="muted small">${t("Uses your ChatGPT plan, without an API key, also during the automatic runs. OpenAI only allows it for yourself: the other users of Trend Tracker cannot use it.")}</p>
         ${s.chatgpt.connected ? `<div class="row wrap"><span class="badge success"><span class="dot"></span>${t("Using ChatGPT plan")}</span><span class="small">${esc(s.chatgpt.email)}</span>
@@ -117,6 +140,7 @@ export async function renderSettings(view) {
       </div>
       <p class="hint" id="ai-hint"></p>
       <div class="row wrap" id="ai-actions"><button class="btn btn-primary" id="ai-save">${t("Save and test")}</button><button class="btn" id="ai-list" data-compat>${t("List the models")}</button></div>
+      <div id="ai-usage"></div>
     </div>
 
     <div class="card card-body stack" style="gap:12px">
@@ -165,6 +189,7 @@ export async function renderSettings(view) {
   });
 
   // --- AI ---
+  api("/api/settings/ai-usage").then(months => { const box = $("#ai-usage"); if (box) box.innerHTML = usageHtml(months); }).catch(() => {});
   const prov = $("#ai-prov");
   const showProvider = () => {
     const p = prov.value, claude = p === "anthropic", gpt = p === "chatgpt", key = claude ? s.anthropic_api_key : s.ai_api_key;
@@ -174,6 +199,7 @@ export async function renderSettings(view) {
     $("#ai-model").closest(".field").hidden = $("#ai-actions").hidden = gpt && !s.chatgpt.connected;
     $("#ai-key").placeholder = (claude || $("#ai-url").value.trim() === s.ai_base_url) && key.set ? t("Paste a new value to replace it") : PROVIDERS[p]?.local ? t("Not needed") : "";
     $("#ai-model").placeholder = claude ? "claude-opus-5-5" : gpt ? t("Automatic") : p === "ollama" ? "llama3.1:8b" : PROVIDERS[p]?.model || "";
+    $("#ai-backup").placeholder = PROVIDERS[p]?.backup || "";
     $("#ai-hint").textContent = p === "muse" ? t("A Meta Model API key is needed. A Muse Code subscription key does not work here.") : p === "ollama" ? t("If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.") : "";
   };
   prov.value = providerOf(s);
@@ -182,30 +208,34 @@ export async function renderSettings(view) {
     showList([]);
     if (PROVIDERS[prov.value]?.url) $("#ai-url").value = PROVIDERS[prov.value].url;
     $("#ai-model").value = prov.value === providerOf(s) ? s.ai_model : "";
+    $("#ai-backup").value = prov.value === providerOf(s) ? s.ai_backup_model : "";
     showProvider();
   };
   // A real list: phones do not scroll the suggestions of a text field
-  const pick = $("#ai-pick"), OTHER = "?";
+  const OTHER = "?";
   const showList = list => {
-    const model = $("#ai-model"), wanted = [model.value.trim(), PROVIDERS[prov.value]?.model].find(m => list.includes(m)) || "";
-    pick.hidden = !list.length;
-    model.hidden = !!list.length;
-    if (!list.length) return;
-    pick.innerHTML = `<option value="">${prov.value === "chatgpt" ? t("Automatic") : t("Choose a model")}</option>`
-      + list.map(m => `<option>${esc(m)}</option>`).join("") + `<option value="${OTHER}">${t("Other model…")}</option>`;
-    pick.value = model.value = wanted;
-  };
-  pick.onchange = () => {
-    const other = pick.value === OTHER;
-    $("#ai-model").hidden = !other;
-    $("#ai-model").value = other ? "" : pick.value;
-    if (other) $("#ai-model").focus();
+    for (const [id, none] of [["ai-model", t("Choose a model")], ["ai-backup", t("None")]]) {
+      const input = $(`#${id}`), pick = $(id === "ai-model" ? "#ai-pick" : "#ai-backup-pick"), first = id === "ai-model";
+      pick.hidden = !list.length;
+      input.hidden = !!list.length;
+      if (!list.length) continue;
+      const wanted = [input.value.trim(), first && PROVIDERS[prov.value]?.model].find(m => list.includes(m)) || "";
+      pick.innerHTML = `<option value="">${first && prov.value === "chatgpt" ? t("Automatic") : none}</option>`
+        + list.map(m => `<option>${esc(m)}</option>`).join("") + `<option value="${OTHER}">${t("Other model…")}</option>`;
+      pick.value = input.value = wanted;
+      pick.onchange = () => {
+        const other = pick.value === OTHER;
+        input.hidden = !other;
+        input.value = other ? "" : pick.value;
+        if (other) input.focus();
+      };
+    }
   };
   const saveAi = async () => {
     const claude = prov.value === "anthropic", key = $("#ai-key").value.trim();
     if (prov.value === "chatgpt") return api("/api/settings", { method: "PATCH", body: { ai_provider: "chatgpt", ai_model: $("#ai-model").value } });
     const body = { ai_provider: claude ? "anthropic" : "openai", ai_model: $("#ai-model").value.trim() || PROVIDERS[prov.value]?.model || "" };
-    if (!claude) body.ai_base_url = $("#ai-url").value;
+    if (!claude) Object.assign(body, { ai_base_url: $("#ai-url").value, ai_backup_model: $("#ai-backup").value.trim() });
     if (key) body[claude ? "anthropic_api_key" : "ai_api_key"] = key;
     else if (!claude && body.ai_base_url.trim() !== s.ai_base_url) body.ai_api_key = "";  // never send a key to another provider
     await api("/api/settings", { method: "PATCH", body });

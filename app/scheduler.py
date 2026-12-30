@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from .ai_brief import generate_brief
-from . import ai, analysis, charts, thumbs, weekly
+from . import ai, analysis, charts, thumbs, usage, weekly
 from .backup import back_up
 from .database import SessionLocal
 from .formats import classify_new
@@ -362,6 +362,7 @@ def schedule_all():
     scheduler.add_job(read_charts, "cron", hour=6, minute=10, id="charts", replace_existing=True, misfire_grace_time=6 * 3600)
     scheduler.add_job(read_charts, id="charts_start", replace_existing=True)
     scheduler.add_job(nightly, "cron", hour=3, minute=30, id="nightly", replace_existing=True, misfire_grace_time=6 * 3600)
+    scheduler.add_job(usage.flush, "interval", minutes=1, id="ai_usage", replace_existing=True, coalesce=True)
     db = SessionLocal()
     try:
         for w in db.query(Watch).all():

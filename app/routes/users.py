@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import ai, chatgpt
+from .. import ai, chatgpt, usage
 from ..auth import (
     check_login_rate, clear_login_attempts, create_access_token, get_current_user, get_password_hash,
     record_failed_login, require_role, unlock_login, uses_known_password, validate_password,
@@ -182,7 +182,7 @@ def delete_user(user_id: int, user: User = Depends(require_role("admin")), db: S
 
 # ---------- Global settings (admin) ----------
 SECRET_FIELDS = ("youtube_api_key", "apify_token", "anthropic_api_key", "telegram_bot_token", "instagram_token", "ai_api_key")
-PLAIN_FIELDS = ("apify_max_per_query", "apify_monthly_limit", "instagram_user_id", "ai_provider", "ai_base_url", "ai_model", "telegram_inbox", "questions_per_day")
+PLAIN_FIELDS = ("apify_max_per_query", "apify_monthly_limit", "instagram_user_id", "ai_provider", "ai_base_url", "ai_model", "ai_backup_model", "telegram_inbox", "questions_per_day")
 
 
 def _mask(v: str) -> dict:
@@ -216,6 +216,7 @@ class SettingsUpdate(BaseModel):
     ai_provider: Literal["anthropic", "openai", "chatgpt"] | None = None
     ai_base_url: str | None = Field(None, max_length=300, pattern=r"^\s*(https?://\S+)?\s*$")
     ai_model: str | None = Field(None, max_length=120)
+    ai_backup_model: str | None = Field(None, max_length=120)
     telegram_inbox: bool | None = None
     questions_per_day: int | None = Field(None, ge=0, le=1000)
 
@@ -253,10 +254,21 @@ def ai_test(user: User = Depends(require_role("admin")), db: Session = Depends(g
     s = db.get(AppSettings, 1)
     try:
         ai.check_user(s, user)
-        ai.complete(s, "Answer in one short sentence.", "Say hello.")
+        ai.complete(s, "Answer in one short sentence.", "Say hello.", task="test", model=s.ai_model or "")
     except Exception as e:
         raise HTTPException(502, redact(e)[:300])
+    if s.ai_provider == "openai" and s.ai_backup_model and s.ai_backup_model != s.ai_model:
+        try:
+            ai.complete(s, "Answer in one short sentence.", "Say hello.", task="test", model=s.ai_backup_model)
+        except Exception as e:
+            print(f"[ai] backup model: {redact(e)[:300]}", flush=True)
+            raise HTTPException(502, "The model answers, but not the backup one: check its name, or try again later")
     return {"message": "The AI answers correctly"}
+
+
+@router.get("/settings/ai-usage")
+def ai_usage(user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    return usage.summary(db)
 
 
 class ChatGPTStart(BaseModel):

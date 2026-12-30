@@ -10,10 +10,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace as Obj
 from unittest import mock
 
-from app import ai, analysis, assistant, backup, charts, events, formats, links, scheduler, scraper, taste, telegram_inbox, thumbs, timing, weekly
+from app import ai, analysis, assistant, backup, charts, events, formats, links, scheduler, scraper, taste, telegram_inbox, thumbs, timing, usage, weekly
 from app.database import SessionLocal
 from app.migrations import migrate
-from app.models import AppSettings, ChartEntry, Idea, TrendItem, Watch
+from app.models import AIUsage, AppSettings, ChartEntry, Idea, TrendItem, Watch
 from app.sources import by_link, instagram_graph
 import requests
 
@@ -22,7 +22,7 @@ from tests.test_api import ApiCase
 
 class FakeAI(BaseHTTPRequestHandler):
     """Speaks like Ollama."""
-    answer, seen = "Hello", []
+    answer, seen, fails = "Hello", [], {}
 
     def do_GET(self):
         self.reply({"data": [{"id": "qwen"}, {"id": "llama"}]})
@@ -30,11 +30,13 @@ class FakeAI(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.seen.append((self.path, self.headers.get("Authorization"), body))
-        self.reply({"choices": [{"message": {"content": self.answer}}]})
+        if status := self.fails.get(body["model"]):
+            return self.reply({"error": {"message": "busy"}}, status)
+        self.reply({"choices": [{"message": {"content": self.answer}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 100, "total_tokens": 1500}})
 
-    def reply(self, data):
+    def reply(self, data, status=200):
         raw = json.dumps(data).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -368,6 +370,68 @@ class Inbox(unittest.TestCase):
         self.assertIn("<code>5</code>", self.sent[-1])
 
 
+class Backup(WithFakeAI, unittest.TestCase):
+    """The backup model, and the count of what is used."""
+    @classmethod
+    def setUpClass(cls):
+        cls.start_ai()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fake.shutdown()
+
+    def ask(self, fails, backup="spare", **kw):
+        FakeAI.seen.clear()
+        s = settings(ai_provider="openai", ai_base_url=self.ai_url, ai_model="main", ai_backup_model=backup)
+        with mock.patch.object(FakeAI, "fails", fails), mock.patch("app.ai.time.sleep"):
+            try:
+                ai.complete(s, "s", "p", **kw)
+            except ai.AIError as e:
+                return [body["model"] for _, _, body in FakeAI.seen], str(e)
+        return [body["model"] for _, _, body in FakeAI.seen], ""
+
+    def test_backup_model(self):
+        self.assertEqual(self.ask({}), (["main"], ""))
+        self.assertEqual(self.ask({"main": 503}), (["main", "main", "spare"], ""))
+        self.assertEqual(self.ask({"main": 429}), (["main", "spare"], ""))
+        self.assertEqual(self.ask({"main": 401})[0], ["main"])  # the same key would fail again
+        self.assertEqual(self.ask({"main": 400})[0], ["main"])  # pictures refused: asked again without them
+        asked, error = self.ask({"main": 429}, backup="")
+        self.assertEqual(asked, ["main"])
+        self.assertIn("limit", error)
+        self.assertEqual(self.ask({"main": 429}, model="main")[0], ["main"])  # the test of the settings
+
+    def test_usage(self):
+        migrate()
+        with SessionLocal() as db:
+            usage.flush()
+            db.query(AIUsage).delete()
+            db.commit()
+            self.ask({}, task="ideas")
+            self.ask({}, task="ideas")
+            usage.add("api", "gemini-3.5-flash-lite", "question", 1_000_000, 100_000)
+            usage.add("api", "unheard-of", "question", 10, 10)
+            with mock.patch.object(usage, "prices", return_value={"gemini-3-5-flash-lite": (3e-7, 2.5e-6)}):
+                month = usage.summary(db)[0]
+            self.assertEqual(month["requests"], 4)
+            self.assertAlmostEqual(month["cost"], 0.55)
+            self.assertTrue(month["partial"])
+            ideas = next(g for g in month["tasks"] if g["name"] == "ideas")
+            self.assertEqual((ideas["requests"], ideas["tokens"], ideas["cost"]), (2, 3000, 0))  # thoughts included, free at home
+            db.query(AIUsage).delete()
+            db.commit()
+
+    def test_prices(self):
+        listed = {"data": [{"id": "google/gemini-3.5-flash-lite", "pricing": {"prompt": "0.0000003", "completion": "0.0000025"}},
+                           {"id": "google/gemini-3.5-flash-lite:batch", "pricing": {"prompt": "0.1", "completion": "0.1"}},
+                           {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}}]}
+        with mock.patch.object(usage, "_prices_until", 0), mock.patch.object(usage, "_prices", {}), \
+                mock.patch("app.usage.requests.get", return_value=mock.Mock(json=lambda: listed)):
+            self.assertEqual(usage.prices()[usage._name("models/gemini-3.5-flash-lite")], (3e-7, 2.5e-6))
+            self.assertNotIn("openrouter/auto", usage.prices())
+        self.assertEqual(usage._name("claude-opus-4-5-20251101"), usage._name("anthropic/claude-opus-4.5"))
+
+
 class Questions(WithFakeAI, unittest.TestCase):
     """Questions asked to the bot, with a fake Telegram and a fake AI."""
     @classmethod
@@ -607,7 +671,7 @@ class Board(WithFakeAI, ApiCase):
             # A model that cannot read pictures: second try with the text only
             real, calls = ai.complete, []
 
-            def blind(s, system, prompt, images=()):
+            def blind(s, system, prompt, images=(), **_):
                 calls.append(len(images))
                 if images:
                     error = ai.AIError("no pictures")

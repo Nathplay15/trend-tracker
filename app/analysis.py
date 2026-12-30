@@ -107,13 +107,13 @@ def analyse(db, settings, video: TrendItem, language: str, log=print) -> VideoAn
 
     system = SYSTEM.replace("{language}", LANGUAGES.get(language, "English"))
     try:
-        text = ai.complete(settings, system, prompt(len(images)), images)
+        text = ai.complete(settings, system, prompt(len(images)), images, task="analysis")
     except ai.AIError as e:
         if not images or not getattr(e, "refused_input", False):
             raise
         log("This AI model does not read pictures: text only")
         images = []
-        text = ai.complete(settings, system, prompt(0))
+        text = ai.complete(settings, system, prompt(0), task="analysis")
     row = db.query(VideoAnalysis).filter(VideoAnalysis.video_id == video.id).first() or VideoAnalysis(video_id=video.id)
     row.content, row.pictures, row.comments, row.created_at = text[:6000], len(images), len(said), datetime.utcnow()
     db.add(row)

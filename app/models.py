@@ -64,6 +64,7 @@ class AppSettings(Base):
     ai_base_url = Column(String, default="")
     ai_model = Column(String, default="")
     ai_api_key = Column(String, default="")
+    ai_backup_model = Column(String, default="")  # same server, when the first one is overloaded
     telegram_inbox = Column(Boolean, default=True)  # read the messages sent to the bot
     questions_per_day = Column(Integer, default=30)  # answered by the AI on Telegram (0 = none)
     questions_day = Column(String, default="")  # day of the counter below
@@ -249,6 +250,20 @@ class ChannelCache(Base):
     key = Column(String, primary_key=True)
     channel_id = Column(String)
     title = Column(String, default="")
+
+
+class AIUsage(Base):
+    """Requests to the AI, per month, model and kind of work."""
+    __tablename__ = "ai_usage"
+    __table_args__ = (UniqueConstraint("month", "provider", "model", "task", name="uq_ai_usage"),)
+    id = Column(Integer, primary_key=True)
+    month = Column(String, index=True)  # YYYY-MM
+    provider = Column(String)  # claude | chatgpt | local | api
+    model = Column(String)
+    task = Column(String)
+    requests = Column(Integer, default=0)
+    tokens_in = Column(Integer, default=0)
+    tokens_out = Column(Integer, default=0)
 
 
 class Brief(Base):
