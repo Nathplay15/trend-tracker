@@ -216,6 +216,10 @@ def write_analysis(video_id: int, user: User = Depends(require_role("editor")), 
         raise HTTPException(404, "Video not found")
     if not ai.ready(settings):
         raise HTTPException(400, "No AI is configured")
+    try:
+        ai.check_user(settings, user)
+    except ai.AIError as e:
+        raise HTTPException(403, str(e))
     watch = db.get(Watch, video.watch_id)
     try:
         row = analysis.analyse(db, settings, video, watch.language if watch else "en")

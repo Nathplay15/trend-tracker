@@ -12,7 +12,7 @@ from .backup import back_up
 from .database import SessionLocal
 from .formats import classify_new
 from .growth import record
-from .models import AppSettings, Brief, RunLog, TrendItem, VideoSnapshot, Watch
+from .models import AppSettings, Brief, RunLog, TrendItem, User, VideoSnapshot, Watch
 from .redact import redact
 from .scoring import compute_score, trending_sounds
 from .scraper import collect, collect_light, filter_and_score, learn_yield, pick_digest
@@ -212,6 +212,8 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
 
     try:
         settings = db.get(AppSettings, 1)
+        person = None if triggered_by == "auto" else db.query(User.id).filter(User.username == triggered_by).scalar()
+        use_ai = ai.ready(settings) and (triggered_by == "auto" or ai.may_use(settings, person))
         log(f"Starting \"{watch.name}\"")
         raw, asked, searches = collect(watch, settings, db, log)
         _watch_sources(watch, settings, asked, raw, log)
@@ -223,7 +225,7 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
         db.commit()
         rising = record(db, saved, watch.alert_sensitivity)
         log(f"{len(rising)} videos taking off")
-        classify_new(db, settings, saved, log)
+        classify_new(db, settings if use_ai else None, saved, log)
         rerank(db, watch_id)
         saved.sort(key=lambda it: it.rank_score or 0, reverse=True)
         thumbs.keep(db, saved[:60] + rising)
@@ -237,11 +239,11 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
         sounds = trending_sounds(others)
         log(f"Selection: {len(digest)} videos for the recap, {len(sounds)} sounds used by several creators")
 
-        if n := analysis.analyse_best(db, settings, fresh, watch.auto_analyze or 0, watch.language or "en", log):
+        if n := analysis.analyse_best(db, settings, fresh, watch.auto_analyze or 0 if use_ai else 0, watch.language or "en", log):
             log(f"Videos explained by the AI: {n}")
 
         brief_text = None
-        if ai.ready(settings) and fresh:
+        if use_ai and fresh:
             try:
                 brief_text = generate_brief(settings, watch.name, watch.description or "",
                                             fresh[:30], sounds, watch.language or "en")

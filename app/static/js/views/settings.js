@@ -5,6 +5,7 @@ import { $, $$, ago, busy, esc, fmt, icon, PLATFORMS, pfDot, toast } from "../ui
 
 const PROVIDERS = {
   anthropic: { label: "Claude (Anthropic)" },
+  chatgpt: { label: "ChatGPT (Plus, Pro…)" },
   ollama: { label: "Ollama", url: "http://host.docker.internal:11434/v1", local: true },
   openai: { label: "OpenAI", url: "https://api.openai.com/v1" },
   gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai" },
@@ -13,7 +14,7 @@ const PROVIDERS = {
   muse: { label: "Muse (Meta)", url: "https://api.meta.ai/v1", model: "muse-spark-1.3" },
   openrouter: { label: "OpenRouter", url: "https://openrouter.ai/api/v1" },
 };
-const providerOf = s => s.ai_provider === "anthropic" ? "anthropic"
+const providerOf = s => s.ai_provider !== "openai" ? s.ai_provider
   : Object.keys(PROVIDERS).find(k => PROVIDERS[k].url === s.ai_base_url) || "custom";
 
 // {link} is replaced by the link to the service
@@ -94,11 +95,25 @@ export async function renderSettings(view) {
       <div class="grid-2">
         <div class="field"><label for="ai-prov">${t("Provider")}</label><select class="select" id="ai-prov">
           ${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join("")}<option value="custom">${t("Other (OpenAI-compatible)")}</option></select></div>
-        <div class="field"><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="off"></div>
+        <div class="field" data-key-field><label for="ai-key">${t("API key")}</label><input class="input" type="password" id="ai-key" autocomplete="off"></div>
         <div class="field" data-compat><label for="ai-url">${t("Server address")}</label><input class="input" id="ai-url" type="url" value="${esc(s.ai_base_url)}"></div>
         <div class="field"><label for="ai-model">${t("Model")}</label><input class="input" id="ai-model" list="ai-models" value="${esc(s.ai_model)}"><datalist id="ai-models"></datalist></div></div>
+      <div class="stack" style="gap:12px" id="gpt" hidden>
+        <p class="muted small">${t("Uses your ChatGPT plan, without an API key, also during the automatic runs. OpenAI only allows it for yourself: the other users of Trend Tracker cannot use it.")}</p>
+        ${s.chatgpt.connected ? `<div class="row wrap"><span class="badge success"><span class="dot"></span>${t("Using ChatGPT plan")}</span><span class="small">${esc(s.chatgpt.email)}</span>
+          ${link("https://chatgpt.com/settings/usage", t("Manage usage"))}<button class="btn btn-ghost btn-danger" id="gpt-off">${t("Disconnect")}</button></div>` : `
+        <div class="row wrap" id="gpt-start"><button class="btn btn-primary" data-gpt="same">${t("Continue with ChatGPT")}</button>
+          ${s.chatgpt.known ? `<button class="btn btn-ghost" data-gpt="other">${t("Use another account")}</button>` : ""}</div>
+        <div class="stack" style="gap:12px" id="gpt-steps" hidden>
+          <p><strong>1.</strong> <a class="btn" id="gpt-link" target="_blank" rel="noopener noreferrer">${icon("external")} ${t("Open the ChatGPT sign-in page")}</a></p>
+          <p class="small"><strong>2.</strong> ${t("Sign in and accept. The browser then shows a page that does not open (127.0.0.1): this is normal.")}</p>
+          <div class="field"><label for="gpt-address"><strong>3.</strong> ${t("Copy the whole address of that page and paste it here")}</label>
+            <input class="input" id="gpt-address" type="password" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:51455/auth/callback?code=…"></div>
+          <div><button class="btn btn-primary" id="gpt-finish">${t("Connect")}</button></div>
+        </div>`}
+      </div>
       <p class="hint" id="ai-hint"></p>
-      <div class="row wrap"><button class="btn btn-primary" id="ai-save">${t("Save and test")}</button><button class="btn" id="ai-list" data-compat>${t("List the models")}</button></div>
+      <div class="row wrap" id="ai-actions"><button class="btn btn-primary" id="ai-save">${t("Save and test")}</button><button class="btn" id="ai-list" data-compat>${t("List the models")}</button></div>
     </div>
 
     <div class="card card-body stack" style="gap:12px">
@@ -148,10 +163,13 @@ export async function renderSettings(view) {
   // --- AI ---
   const prov = $("#ai-prov");
   const showProvider = () => {
-    const p = prov.value, claude = p === "anthropic", key = claude ? s.anthropic_api_key : s.ai_api_key;
-    $$("[data-compat]", $("#ai-card")).forEach(el => (el.hidden = claude));
-    $("#ai-key").placeholder = p === providerOf(s) && key.set ? t("Paste a new value to replace it") : PROVIDERS[p]?.local ? t("Not needed") : "";
-    $("#ai-model").placeholder = claude ? "claude-opus-5-5" : p === "ollama" ? "llama3.1:8b" : PROVIDERS[p]?.model || "";
+    const p = prov.value, claude = p === "anthropic", gpt = p === "chatgpt", key = claude ? s.anthropic_api_key : s.ai_api_key;
+    $$("[data-compat]", $("#ai-card")).forEach(el => (el.hidden = claude || (gpt && el.id !== "ai-list")));
+    $("[data-key-field]").hidden = gpt;
+    $("#gpt").hidden = !gpt;
+    $("#ai-model").closest(".field").hidden = $("#ai-actions").hidden = gpt && !s.chatgpt.connected;
+    $("#ai-key").placeholder = (claude || $("#ai-url").value.trim() === s.ai_base_url) && key.set ? t("Paste a new value to replace it") : PROVIDERS[p]?.local ? t("Not needed") : "";
+    $("#ai-model").placeholder = claude ? "claude-opus-5-5" : gpt ? t("Automatic") : p === "ollama" ? "llama3.1:8b" : PROVIDERS[p]?.model || "";
     $("#ai-hint").textContent = p === "muse" ? t("A Meta Model API key is needed. A Muse Code subscription key does not work here.") : p === "ollama" ? t("If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.") : "";
   };
   prov.value = providerOf(s);
@@ -163,12 +181,36 @@ export async function renderSettings(view) {
   };
   const saveAi = async () => {
     const claude = prov.value === "anthropic", key = $("#ai-key").value.trim();
+    if (prov.value === "chatgpt") return api("/api/settings", { method: "PATCH", body: { ai_provider: "chatgpt", ai_model: $("#ai-model").value } });
     const body = { ai_provider: claude ? "anthropic" : "openai", ai_model: $("#ai-model").value };
     if (!claude) body.ai_base_url = $("#ai-url").value;
     if (key) body[claude ? "anthropic_api_key" : "ai_api_key"] = key;
-    else if (!claude && prov.value !== providerOf(s)) body.ai_api_key = "";  // never send a key to another provider
+    else if (!claude && body.ai_base_url.trim() !== s.ai_base_url) body.ai_api_key = "";  // never send a key to another provider
     await api("/api/settings", { method: "PATCH", body });
   };
+  $$("[data-gpt]").forEach(b => b.onclick = async () => {
+    busy(b, true);
+    try {
+      $("#gpt-link").href = (await api("/api/settings/chatgpt/start", { method: "POST", body: { other_account: b.dataset.gpt === "other" } })).url;
+      $("#gpt-start").hidden = true;
+      $("#gpt-steps").hidden = false;
+    } catch (e) { toast(e.message, "error"); busy(b, false); }
+  });
+  $("#gpt-finish")?.addEventListener("click", async () => {
+    const btn = $("#gpt-finish"), address = $("#gpt-address").value.trim();
+    if (!address) return toast(t("Paste the value first"), "error");
+    busy(btn, true);
+    try {
+      toast(t((await api("/api/settings/chatgpt/finish", { method: "POST", body: { address } })).message));
+      renderSettings(view);
+    } catch (e) { toast(e.message, "error"); busy(btn, false); }
+  });
+  $("#gpt-off")?.addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    busy(btn, true);
+    try { toast(t((await api("/api/settings/chatgpt", { method: "DELETE" })).message)); renderSettings(view); }
+    catch (err) { toast(err.message, "error"); busy(btn, false); }
+  });
   $("#ai-save").onclick = async () => {
     busy($("#ai-save"), true);
     try {

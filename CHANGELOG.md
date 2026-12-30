@@ -9,6 +9,7 @@ needs something from you.
 - Share a video link with the Telegram bot from your phone: it joins the watch. Short links from the
   Douyin, Xiaohongshu and Bilibili apps work.
 - Why a video works: the AI looks at its first seconds and reads the comments (YouTube, Bilibili).
+- ChatGPT as the AI with your own plan, without an API key.
 - Best day, time and length per platform, only when the difference is clear.
 - Calendar with shooting and publishing dates, and the Chinese and Western holidays.
 - Weekly report on Telegram, on Monday.

@@ -18,7 +18,7 @@ them into video ideas for your artists.
 - **Why it works**: the AI looks at the first seconds of a video and reads its comments.
 - **When to post**: best day, time and length per platform, when the difference is clear.
 - **Calendar and weekly report**: shooting and publishing dates, Chinese and Western holidays.
-- **AI of your choice** (optional): Claude, Ollama on your own server, OpenAI, Gemini, Mistral,
+- **AI of your choice** (optional): Claude, your ChatGPT plan without an API key, Ollama on your own server, OpenAI, Gemini, Mistral,
   DeepSeek, Muse, OpenRouter or any OpenAI-compatible server. Writes video ideas and shooting plans.
 - **Teams**: accounts, roles, personal favorites, shared watches.
 - **6 languages**: English, French, Simplified Chinese, Brazilian Portuguese, Italian, Spanish.
@@ -108,6 +108,21 @@ The video is downloaded in low quality to a temporary folder, up to 7 pictures o
 sent to your AI with up to 50 comments, then it is deleted. Works for TikTok, YouTube and Bilibili; for the
 others, only the thumbnail and the caption are used. Choose a model that reads pictures (with Ollama, for
 example `qwen2.5vl`). Three videos are analysed per run by default: set it to *None* in the watch to save money.
+
+## ChatGPT without an API key
+
+In *API keys & sources* > *AI*, choose ChatGPT and sign in with your own account (OpenAI's official
+[Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)).
+
+- The last page of the sign-in does not open (`127.0.0.1`): this is normal. Copy its whole address and paste it
+  in Trend Tracker. It contains a code that works once: do not send it to anyone.
+- OpenAI only allows a plan to serve its owner. Trend Tracker uses it for the automatic runs and for the person
+  who connected it, not for the other users. For a team, use an API key or Ollama.
+- The requests count in the limits of your plan. Set a weekly limit for Trend Tracker in the
+  [ChatGPT settings](https://chatgpt.com/settings/usage).
+- The connection is kept in `data/.chatgpt.json`, readable by the app only and left out of the backups. Protect the
+  `data` folder. After 30 days without use, sign in again.
+- ChatGPT is not available in every country.
 
 ## Production
 

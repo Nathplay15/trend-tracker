@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import ai
+from .. import ai, chatgpt
 from ..auth import (
     check_login_rate, clear_login_attempts, create_access_token, get_current_user, get_password_hash,
     record_failed_login, require_role, unlock_login, uses_known_password, validate_password,
@@ -196,6 +196,7 @@ def get_settings(user: User = Depends(require_role("admin")), db: Session = Depe
     data.update({f: getattr(s, f) for f in PLAIN_FIELDS})
     data["apify_used"] = s.apify_used if s.apify_month == f"{datetime.utcnow():%Y-%m}" else 0
     data["ai_ready"] = ai.ready(s)
+    data["chatgpt"] = chatgpt.status()
     data["backups"] = backups()
     data["backup_supported"] = IS_SQLITE
     return data
@@ -212,7 +213,7 @@ class SettingsUpdate(BaseModel):
     apify_max_per_query: int | None = Field(None, ge=5, le=200)
     apify_monthly_limit: int | None = Field(None, ge=0, le=1_000_000)
     instagram_user_id: str | None = Field(None, pattern=r"^\s*\d{0,30}\s*$")
-    ai_provider: Literal["anthropic", "openai"] | None = None
+    ai_provider: Literal["anthropic", "openai", "chatgpt"] | None = None
     ai_base_url: str | None = Field(None, max_length=300, pattern=r"^\s*(https?://\S+)?\s*$")
     ai_model: str | None = Field(None, max_length=120)
     telegram_inbox: bool | None = None
@@ -237,21 +238,57 @@ def update_settings(body: SettingsUpdate, user: User = Depends(require_role("adm
 @router.get("/settings/ai-models")
 def ai_models(user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
     s = db.get(AppSettings, 1)
-    if s.ai_provider != "openai" or not s.ai_base_url:
+    if s.ai_provider == "anthropic" or (s.ai_provider == "openai" and not s.ai_base_url):
         raise HTTPException(400, "Save the server address first")
     try:
+        ai.check_user(s, user)
         return ai.models(s)
-    except ai.AIError as e:
+    except (ai.AIError, chatgpt.ChatGPTError) as e:
         raise HTTPException(502, redact(e))
 
 
 @router.post("/settings/ai-test")
 def ai_test(user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    s = db.get(AppSettings, 1)
     try:
-        ai.complete(db.get(AppSettings, 1), "Answer in one short sentence.", "Say hello.")
+        ai.check_user(s, user)
+        ai.complete(s, "Answer in one short sentence.", "Say hello.")
     except Exception as e:
         raise HTTPException(502, redact(e)[:300])
     return {"message": "The AI answers correctly"}
+
+
+class ChatGPTStart(BaseModel):
+    other_account: bool = False
+
+
+class ChatGPTFinish(BaseModel):
+    address: str = Field(max_length=8000)
+
+
+@router.post("/settings/chatgpt/start")
+def chatgpt_start(body: ChatGPTStart, user: User = Depends(require_role("admin"))):
+    return {"url": chatgpt.start(user.id, body.other_account)}
+
+
+@router.post("/settings/chatgpt/finish")
+def chatgpt_finish(body: ChatGPTFinish, user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    try:
+        chatgpt.finish(body.address, user.id)
+    except chatgpt.ChatGPTError as e:
+        raise HTTPException(400, redact(e)[:300])
+    s = db.get(AppSettings, 1)
+    if s.ai_provider != "chatgpt":
+        s.ai_provider, s.ai_model = "chatgpt", ""
+    db.commit()
+    return {"message": "ChatGPT is connected"}
+
+
+@router.delete("/settings/chatgpt")
+def chatgpt_disconnect(user: User = Depends(require_role("admin"))):
+    if chatgpt.disconnect():
+        return {"message": "ChatGPT is disconnected"}
+    return {"message": "Disconnected here, but OpenAI did not confirm: also remove Trend Tracker in the ChatGPT settings"}
 
 
 @router.post("/settings/backup")

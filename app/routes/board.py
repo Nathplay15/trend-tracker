@@ -130,6 +130,10 @@ def write_plan(idea_id: int, user: User = Depends(require_role("editor")), db: S
     settings, watch = db.get(AppSettings, 1), db.get(Watch, idea.watch_id)
     if not ai.ready(settings):
         raise HTTPException(400, "No AI is configured")
+    try:
+        ai.check_user(settings, user)
+    except ai.AIError as e:
+        raise HTTPException(403, str(e))
     video = db.get(TrendItem, idea.video_id) if idea.video_id else None
     why = db.query(VideoAnalysis.content).filter(VideoAnalysis.video_id == idea.video_id).scalar() if video else ""
     try:
