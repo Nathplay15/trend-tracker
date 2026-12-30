@@ -291,17 +291,25 @@ async function sendVote(i, value, cardEl) {
 function addLink(watch, done) {
   openModal({
     title: t("Add a link"),
-    body: `<div class="field"><label for="l-url">${t("Video link")}</label><input class="input" id="l-url" type="url" placeholder="https://www.tiktok.com/@…/video/…">
+    body: `<div class="field"><label for="l-url">${t("Video links, one per line")}</label><textarea class="textarea" id="l-url" rows="4" placeholder="https://www.tiktok.com/@…/video/…"></textarea>
       <span class="hint">${t("TikTok, YouTube and Bilibili: the numbers are read automatically. A TikTok creator is then followed for free. Instagram, Douyin and Xiaohongshu: only the link is kept.")}</span></div>`,
     foot: `<button class="btn" data-close>${t("Cancel")}</button><button class="btn btn-primary" id="l-ok">${t("Add")}</button>`,
     onMount: (m, close) => {
       const ok = m.querySelector("#l-ok");
       ok.onclick = async () => {
-        busy(ok, true);
-        try {
-          const v = await api("/api/videos/link", { method: "POST", body: { watch_id: watch.id, url: m.querySelector("#l-url").value.trim() } });
-          close(); toast(t("Video added")); done(); openVideo(v, [v]);
-        } catch (e) { toast(e.message, "error"); busy(ok, false); }
+        const box = m.querySelector("#l-url"), left = [];
+        const urls = [...new Set(box.value.split(/\s+/).filter(Boolean))].slice(0, 30);
+        let last = null, added = 0, problem = "";
+        for (const [n, url] of urls.entries()) {
+          busy(ok, true, `${n + 1}/${urls.length}`);
+          try { last = await api("/api/videos/link", { method: "POST", body: { watch_id: watch.id, url } }); added++; }
+          catch (e) { left.push(url); problem = e.message; }
+        }
+        busy(ok, false);
+        if (added) { toast(t("Videos added: {n}", { n: added })); done(); }
+        if (!left.length && last) { close(); if (urls.length === 1) openVideo(last, [last]); return; }
+        box.value = left.join("\n");  // only the ones that failed stay
+        if (problem) toast(problem, "error");
       };
     },
   });

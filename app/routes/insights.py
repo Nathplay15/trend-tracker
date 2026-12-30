@@ -3,17 +3,26 @@ from datetime import datetime, timedelta
 from statistics import median
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from .. import charts
 from ..auth import get_current_user
 from ..database import get_db
 from ..formats import classify, gaps, radar
-from ..models import Idea, TrendItem, User, Watch
+from ..models import ChartEntry, Idea, TrendItem, User, Watch
 from ..scoring import reach_of
 from ..scraper import get_own
 from .videos import item_dict
 
 router = APIRouter(prefix="/api")
+
+
+@router.get("/charts")
+def chart_songs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Western songs in the Chinese charts."""
+    updated = db.query(func.max(ChartEntry.seen_at)).scalar()
+    return {"songs": charts.songs(db)[:40], "updated_at": updated}
 
 
 def _watch(db: Session, watch_id: int) -> Watch:

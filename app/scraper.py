@@ -17,7 +17,8 @@ from itertools import zip_longest
 
 from sqlalchemy import func
 
-from .models import AppSettings, TrendItem, Watch
+from . import charts
+from .models import AppSettings, Creator, TrendItem, Watch
 from .scoring import (
     add_relative_to_creator, age_days, compile_blacklist, compute_score, is_blacklisted,
     is_self_promo, split_csv,
@@ -73,7 +74,9 @@ def platform_availability(settings: AppSettings) -> dict[str, dict]:
     }
 
 
-MAX_CREATORS = 25  # TikTok creators remembered and followed for free, per run
+MAX_CREATORS = 25  # creators remembered and followed for free, per run
+NEW_CREATORS = 8   # places kept for creators never seen before
+CHART_SONGS = 4    # songs of the Chinese charts searched on Bilibili, per run
 
 
 def _tiktok_profiles(artists: list[dict], log, source: str = "watch") -> list[dict]:
@@ -94,19 +97,39 @@ def _tiktok_profiles(artists: list[dict], log, source: str = "watch") -> list[di
     return out
 
 
-def known_creators(watch: Watch, db) -> list[dict]:
-    """TikTok creators already found (hashtags, links): their profile is then read for free."""
-    skip = {(a.get("tiktok") or "").lower() for a in [*get_artists(watch), get_own(watch)]}
+def known_creators(watch: Watch, db, platform: str = "tiktok") -> list[dict]:
+    """Creators already found (hashtags, links, YouTube descriptions): their profile is then read for free."""
+    skip = {(a.get(platform) or "").lower() for a in [*get_artists(watch), get_own(watch)]}
     unwanted = {(it.artist or "").lower() for it in db.query(TrendItem).filter(TrendItem.id.in_(disliked(db, watch.id)))}
-    rows = db.query(TrendItem.url, TrendItem.artist).filter(
-        TrendItem.watch_id == watch.id, TrendItem.platform == "tiktok", TrendItem.source.in_(("discovery", "manual")),
-    ).order_by(func.coalesce(TrendItem.rank_score, TrendItem.score).desc()).limit(500)
     out: dict[str, dict] = {}
-    for url, artist in rows:
-        m = re.match(r"https://(?:www\.)?tiktok\.com/@([\w.]+)/", url or "")
-        if m and m.group(1).lower() not in skip and (artist or "").lower() not in unwanted:
-            out.setdefault(m.group(1).lower(), {"name": artist or m.group(1), "tiktok": m.group(1)})
+
+    def add(name, handle):
+        if handle.lower() not in skip and (name or "").lower() not in unwanted:
+            out.setdefault(handle.lower(), {"name": name or handle, platform: handle})
+
+    if platform == "tiktok":
+        rows = db.query(TrendItem.url, TrendItem.artist).filter(
+            TrendItem.watch_id == watch.id, TrendItem.platform == "tiktok", TrendItem.source.in_(("discovery", "manual")),
+        ).order_by(func.coalesce(TrendItem.rank_score, TrendItem.score).desc()).limit(500)
+        for url, artist in rows:
+            if m := re.match(r"https://(?:www\.)?tiktok\.com/@([\w.]+)/", url or ""):
+                add(artist, m.group(1))
+    found = list(out.values())[:MAX_CREATORS - NEW_CREATORS]
+    # The rest of the places go to the latest creators, who have not proved anything yet
+    out = {c[platform].lower(): c for c in found}
+    for c in db.query(Creator).filter(Creator.watch_id == watch.id, Creator.platform == platform) \
+               .order_by(Creator.id.desc()).limit(200):
+        add(c.name, c.handle)
     return list(out.values())[:MAX_CREATORS]
+
+
+def _remember_creators(watch: Watch, db, links: dict[tuple[str, str], str], log):
+    known = {(c.platform, c.handle) for c in db.query(Creator).filter(Creator.watch_id == watch.id)}
+    new = {k: name for k, name in links.items() if k not in known}
+    db.add_all(Creator(watch_id=watch.id, platform=p, handle=h, name=name) for (p, h), name in new.items())
+    if new:
+        log(f"New creators found through YouTube: {len(new)}")
+    db.commit()
 
 
 def _instagram_accounts(artists: list[dict], settings: AppSettings, log, source: str = "watch") -> list[dict]:
@@ -190,6 +213,44 @@ def collect_light(watch: Watch, settings: AppSettings, db, log) -> tuple[list[di
     return raw, fresh
 
 
+def _chart_songs(watch: Watch, songs: list[dict]) -> list[dict]:
+    """The next few songs of the top 20, without the excluded artists."""
+    excluded = compile_blacklist([a.lower() for a in split_csv(watch.excluded_artists)])
+    top = [s for s in songs if not is_blacklisted(s["artist"], excluded)][:20]
+    if not top:
+        return []
+    start = (watch.chart_cursor or 0) % len(top)
+    watch.chart_cursor = (start + CHART_SONGS) % len(top)
+    return (top[start:] + top[:start])[:CHART_SONGS]
+
+
+# ---------- Apify: results are shared for a day, and useless searches are spaced out ----------
+_apify_cache: dict[tuple, tuple[datetime, list[dict]]] = {}
+CACHE_FOR = timedelta(hours=20)
+
+
+def _cached(key: tuple, now: datetime) -> list[dict] | None:
+    for k in [k for k, (at, _) in _apify_cache.items() if now - at > CACHE_FOR]:
+        del _apify_cache[k]
+    hit = _apify_cache.get(key)
+    return [dict(it) for it in hit[1]] if hit else None
+
+
+def worth_it(yields: dict, label: str, day: int) -> bool:
+    """A search that brought almost nothing new is only tried again one day out of four."""
+    asked, useful = yields.get(label, (0, 0))
+    return asked < 40 or useful / asked >= 0.05 or (day + sum(map(ord, label))) % 4 == 0
+
+
+def learn_yield(watch: Watch, searches: dict[str, tuple[int, set[str]]], useful: set[str]):
+    """After a run: how many new, kept videos each Apify search gave. Old runs weigh less and less."""
+    yields = json.loads(watch.apify_yield or "{}")
+    for label, (asked, urls) in searches.items():
+        a, u = yields.get(label, (0, 0))
+        yields[label] = (round(a * 0.8 + asked, 1), round(u * 0.8 + len(urls & useful), 1))
+    watch.apify_yield = json.dumps(yields, ensure_ascii=False)
+
+
 def apify_allowance(settings: AppSettings, active_watches: int, now: datetime | None = None) -> int | None:
     """Results this run may ask Apify for, so that the budget lasts all month (None = no limit)."""
     now = now or datetime.utcnow()
@@ -237,14 +298,16 @@ def _apify_tasks(watch: Watch, settings: AppSettings, artists: list[dict], plats
     return [t for group in zip_longest(*lanes) for t in group if t]
 
 
-def collect(watch: Watch, settings: AppSettings, db, log) -> tuple[list[dict], set[str]]:
-    """Full collection. Returns the videos and the platforms that should have given some."""
+def collect(watch: Watch, settings: AppSettings, db, log) -> tuple[list[dict], set[str], dict]:
+    """Full collection. Returns the videos, the platforms that should have given some, and
+    the paid searches made: {search: (results asked, urls)}."""
     artists = get_artists(watch)
     plats = enabled_platforms(watch)
     avail = platform_availability(settings)
     max_age = watch.max_age_days or 14
     raw: list[dict] = collect_own(watch, settings, db, log)
     asked: set[str] = set()
+    searches: dict[str, tuple[int, set[str]]] = {}
 
     for p in sorted(plats):
         if not avail[p]["ok"]:
@@ -269,6 +332,10 @@ def collect(watch: Watch, settings: AppSettings, db, log) -> tuple[list[dict], s
                 safe("youtube", f"YouTube · {a['name']}", lambda a=a: yt.artist_shorts(a["name"], a.get("youtube", ""), max_age))
             regions = [r.upper() for r in split_csv(watch.regions)][:2]
             safe("youtube", "YouTube · discovery", lambda: yt.discovery(queries, regions, max_age))
+            # Only the creators whose videos pass the watch's filters
+            kept = {it["artist"] for it in filter_and_score(
+                [dict(it) for it in raw if it["platform"] == "youtube" and it["source"] == "discovery"], watch, lambda _: None)}
+            _remember_creators(watch, db, {k: name for k, name in yt.links.items() if name in kept}, log)
         except Exception as e:
             log(f"YouTube: ERROR {e}")
 
@@ -281,9 +348,11 @@ def collect(watch: Watch, settings: AppSettings, db, log) -> tuple[list[dict], s
         raw.extend(_tiktok_profiles(creators, log, "discovery"))
 
     # ---------- Instagram official API (free) ----------
-    if "instagram" in plats and has_instagram_api(settings) and any(a.get("instagram") for a in artists):
-        asked.add("instagram")
+    if "instagram" in plats and has_instagram_api(settings):
+        if any(a.get("instagram") for a in artists):
+            asked.add("instagram")
         raw.extend(_instagram_accounts(artists, settings, log))
+        raw.extend(_instagram_accounts(known_creators(watch, db, "instagram"), settings, log, "discovery"))
 
     # ---------- Bilibili (free) ----------
     if "bilibili" in plats:
@@ -297,24 +366,44 @@ def collect(watch: Watch, settings: AppSettings, db, log) -> tuple[list[dict], s
                     safe("bilibili", f"Bilibili · \"{kw}\"", lambda kw=kw: bili.keyword(kw, "song", max_age * 2))
             for kw in split_csv(watch.cn_keywords)[:5]:
                 safe("bilibili", f"Bilibili · discovery \"{kw}\"", lambda kw=kw: bili.keyword(kw, "discovery", max_age))
+            if watch.follow_charts:
+                charts.refresh(db, log)
+                for s in _chart_songs(watch, charts.songs(db)):
+                    kw = charts.search_words(s["title"], s["artist"])
+                    safe("bilibili", f"Bilibili · chart \"{kw}\"", lambda kw=kw: bili.keyword(kw, "song", max_age))
         except Exception as e:
             asked.add("bilibili")
             log(f"Bilibili: ERROR {e}")
 
     # ---------- Apify (paid, within the monthly budget) ----------
     if settings.apify_token:
-        tasks = _apify_tasks(watch, settings, artists, plats)
+        now = datetime.utcnow()
+        yields = json.loads(watch.apify_yield or "{}")
+        every = _apify_tasks(watch, settings, artists, plats)
+        tasks = []
+        for platform, label, fn in every:
+            shared = _cached((settings.apify_token, label, max_age), now)
+            if shared is not None:  # already paid for today by another watch
+                raw.extend(shared)
+                log(f"{label}: {len(shared)} videos (already collected today)")
+            elif worth_it(yields, label, now.toordinal()):
+                tasks.append((platform, label, fn))
         active = db.query(Watch).filter(Watch.schedule_enabled.is_(True)).count()
         allowance = apify_allowance(settings, active)
         todo, size, watch.apify_cursor = plan_apify(tasks, allowance, settings.apify_max_per_query or 20, watch.apify_cursor or 0)
-        if tasks and allowance is not None:
+        if every and allowance is not None:
             log(f"Apify: {settings.apify_used} of {settings.apify_monthly_limit} results used this month, "
-                f"{len(todo)} of {len(tasks)} searches today")
+                f"{len(todo)} searches today out of {len(every)}")
         for platform, label, fn in todo:
+            before = len(raw)
             safe(platform, label, lambda fn=fn: fn(size))
+            got = raw[before:]
+            searches[label] = (size, {it["url"] for it in got})
+            if got:
+                _apify_cache[(settings.apify_token, label, max_age)] = (now, [dict(it) for it in got])
             settings.apify_used = (settings.apify_used or 0) + size
             db.commit()
-    return raw, asked
+    return raw, asked, searches
 
 
 OWN_DAYS = 120  # history kept for the artist's own videos

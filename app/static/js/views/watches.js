@@ -111,7 +111,7 @@ const EMPTY = {
   regions: "US,GB", min_followers: 0, max_followers: 1000000, max_age_days: 14, self_promo_only: true,
   own: {}, excluded_artists: "taylor swift,ed sheeran,billie eilish,the weeknd,dua lipa", top_n: 10,
   schedule_enabled: true, scheduled_hour: 9, scheduled_minute: 0, telegram_chat_id: "", language: "en",
-  alerts_enabled: true, alert_sensitivity: "normal", check_hours: 3,
+  follow_charts: true, alerts_enabled: true, alert_sensitivity: "normal", check_hours: 3,
 };
 
 const hours = n => new Intl.NumberFormat(locale, { style: "unit", unit: "hour", unitDisplay: "long" }).format(n);
@@ -201,6 +201,7 @@ export async function renderWatchEditor(view, id) {
           <div class="field"><label for="f-cn">${t("Keywords")}</label>
             <input class="input" id="f-cn" value="${esc(w.cn_keywords)}" ${dis}>
             <span class="hint">${t("The first 5 are used on each run.")}</span></div>
+          <label class="switch"><input type="checkbox" id="f-charts" ${w.follow_charts ? "checked" : ""} ${dis}><span class="track"></span>${t("Also search the Western songs rising in the Chinese charts (free)")}</label>
           ${editable ? `<div class="chips" id="cn-sugg">${CN_SUGGESTIONS.map(s => `<button type="button" class="chip" data-s="${esc(s)}" title="${esc(t(CN_MEANINGS[s]))}">+ ${esc(s)} <span class="n">${esc(t(CN_MEANINGS[s]))}</span></button>`).join("")}</div>` : ""}
         </section>
 
@@ -301,7 +302,7 @@ export async function renderWatchEditor(view, id) {
       schedule_enabled: $("#f-sched").checked, scheduled_hour: hh || 0, scheduled_minute: mm || 0,
       top_n: Number($("#f-top").value) || 10, telegram_chat_id: $("#f-chat").value.trim(),
       language: $("#f-lang").value,
-      alerts_enabled: $("#f-alerts").checked, alert_sensitivity: $("#f-sens").value, check_hours: Number($("#f-every").value),
+      follow_charts: $("#f-charts").checked, alerts_enabled: $("#f-alerts").checked, alert_sensitivity: $("#f-sens").value, check_hours: Number($("#f-every").value),
     };
   }
 

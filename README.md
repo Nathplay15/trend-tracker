@@ -15,7 +15,7 @@ them into video ideas for your artists.
 - **Production board**: from the idea to the published video, with an AI shooting plan, then the
   results of your artist's videos, inspired ones against the others.
 - **AI of your choice** (optional): Claude, Ollama on your own server, OpenAI, Gemini, Mistral,
-  DeepSeek, OpenRouter or any OpenAI-compatible server. Writes video ideas and shooting plans.
+  DeepSeek, Muse, OpenRouter or any OpenAI-compatible server. Writes video ideas and shooting plans.
 - **Teams**: accounts, roles, personal favorites, shared watches.
 - **6 languages**: English, French, Simplified Chinese, Brazilian Portuguese, Italian, Spanish.
 
@@ -77,7 +77,13 @@ and the interface says so. To make a free Apify plan last:
 
 - the monthly budget (900 results by default) is spread over the days, and the keywords take turns;
 - a TikTok creator found once, by hashtag or by link, is then followed through their public profile;
-- any video can be added by its link.
+- creators who link their TikTok or Instagram on YouTube are followed there too;
+- a search that brings nothing new is only repeated one day out of four, and two watches never pay for
+  the same search twice in a day;
+- videos can be added by their links, several at once.
+
+**Without Apify at all**, China is covered by Bilibili and by the public charts of QQ Music (including
+the sounds used on Douyin) and NetEase: the Western songs rising there are searched automatically.
 
 **Ollama**: in *API keys & sources*, choose Ollama and its address. On the same machine as the app, use
 `http://host.docker.internal:11434/v1`. Ollama must listen on the network (`OLLAMA_HOST=0.0.0.0`): keep

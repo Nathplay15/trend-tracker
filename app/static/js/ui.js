@@ -218,7 +218,7 @@ export function closeMenus() { $$(".menu").forEach(m => m.remove()); }
 export function busy(btn, on, label) {
   if (!btn) return;
   if (on) {
-    btn.dataset.html = btn.innerHTML;
+    if (!btn.disabled) btn.dataset.html = btn.innerHTML;  // already busy: keep the original label
     btn.disabled = true;
     btn.innerHTML = `${icon("loader", 16, "spin")}${label ? `<span>${esc(label)}</span>` : ""}`;
   } else {

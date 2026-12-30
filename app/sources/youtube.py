@@ -14,6 +14,7 @@ from googleapiclient.discovery import build
 
 from ..models import ChannelCache
 
+_LINK_RE = re.compile(r"(tiktok|instagram)\.com/@?([\w.]{2,30})", re.I)
 _DUR_RE = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?")
 
 
@@ -42,6 +43,7 @@ class YouTubeSource:
         self.yt = build("youtube", "v3", developerKey=api_key, cache_discovery=False)
         self.db = db
         self.log = log
+        self.links: dict[tuple[str, str], str] = {}  # {(platform, handle): creator}, found in descriptions
 
     # ---------- helpers ----------
     def _videos(self, ids: list[str]) -> dict:
@@ -65,11 +67,18 @@ class YouTubeSource:
     def _channel_subs(self, ids: list[str]) -> dict:
         out = {}
         for chunk in _chunks(list(set(ids))):
-            res = self.yt.channels().list(part="statistics", id=",".join(chunk)).execute()
+            res = self.yt.channels().list(part="snippet,statistics", id=",".join(chunk)).execute()
             for c in res.get("items", []):
-                st = c.get("statistics", {})
+                st, sn = c.get("statistics", {}), c.get("snippet", {})
+                self._note_links(sn.get("description", ""), sn.get("title", ""))
                 out[c["id"]] = 0 if st.get("hiddenSubscriberCount") else int(st.get("subscriberCount", 0))
         return out
+
+    def _note_links(self, text: str, name: str):
+        for platform, handle in _LINK_RE.findall(text or ""):
+            handle = handle.strip("./").lower()
+            if handle and handle not in ("p", "reel", "reels", "explore", "stories", "tv"):
+                self.links.setdefault((platform.lower(), handle), name)
 
     def _to_item(self, v: dict, subs: int, source: str, region: str) -> dict:
         sn, st = v["snippet"], v.get("statistics", {})
@@ -170,6 +179,8 @@ class YouTubeSource:
             return []
         videos = self._videos(list(found))
         subs = self._channel_subs([v["snippet"]["channelId"] for v in videos.values()])
+        for v in videos.values():
+            self._note_links(v["snippet"].get("description", ""), v["snippet"].get("channelTitle", ""))
         return [
             self._to_item(v, subs.get(v["snippet"]["channelId"], 0), "discovery", found[vid])
             for vid, v in videos.items()

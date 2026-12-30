@@ -13,6 +13,8 @@ function head(title, subtitle, watchId, route) {
       ${state.watches.map(w => `<option value="${w.id}" ${w.id === watchId ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div>`;
 }
 
+const chartName = c => ({ douyin: t("Douyin sounds"), west_new: t("NetEase, new"), west_hot: t("NetEase, popular"), qq_west: "QQ Music", viral: t("NetEase, viral") })[c] || esc(c);
+
 function pick(params) {
   const id = Number(params.get("watch")) || state.currentWatch;
   return state.watches.some(w => w.id === id) ? id : state.watches[0]?.id;
@@ -27,7 +29,7 @@ const thumbs = (ids, videos) => `<div class="row" style="gap:6px">${ids.map(id =
 export async function renderRadar(view, params) {
   const id = pick(params);
   if (!id) return none(view);
-  const r = await api(`/api/watches/${id}/radar`);
+  const [r, c] = await Promise.all([api(`/api/watches/${id}/radar`), api("/api/charts")]);
   const side = s => s === "cn" ? t("China") : t("West");
   const trend = f => f.trend === "up" ? `<span class="badge success">${icon("trend", 12)}${t("Rising")}</span>`
     : f.trend === "down" ? `<span class="badge">${t("Falling")}</span>` : `<span class="faint small">${t("Stable")}</span>`;
@@ -42,6 +44,13 @@ export async function renderRadar(view, params) {
         : `<p class="muted card card-pad">${Math.min(r.west, r.china) < 10
             ? t("Not enough videos to compare: {west} in the West, {china} in China, at least 10 on each side are needed.", { west: r.west, china: r.china })
             : t("No clear gap at the moment.")}</p>`}</section>
+    <section class="stack-sm"><h2>${t("Western songs rising in China")}</h2>
+      ${c.songs.length ? `<div class="card table-wrap"><table class="table"><thead><tr><th>${t("Song")}</th><th>${t("Charts")}</th><th>${t("See the videos")}</th></tr></thead>
+        <tbody>${c.songs.slice(0, 12).map(s => `<tr><td><strong>${esc(s.title)}</strong> ${s.new ? `<span class="badge success">${t("New")}</span>` : ""}<div class="small muted">${esc(s.artist)}</div></td>
+          <td><div class="row wrap" style="gap:6px">${s.charts.map(x => `<span class="badge ${x.chart === "douyin" ? "accent" : ""}">${chartName(x.chart)} · ${x.rank}${x.change > 0 ? ` ▲${x.change}` : x.change < 0 ? ` ▼${-x.change}` : ""}</span>`).join("")}</div></td>
+          <td class="nowrap"><a href="${esc(s.links.bilibili)}" target="_blank" rel="noopener noreferrer">Bilibili</a> · <a href="${esc(s.links.douyin)}" target="_blank" rel="noopener noreferrer">Douyin</a></td></tr>`).join("")}</tbody></table></div>
+        <p class="hint">${t("From the public charts of QQ Music and NetEase, without Apify. Updated {date}.", { date: ago(c.updated_at) })}</p>`
+        : `<p class="muted card card-pad">${t("The charts could not be read yet.")}</p>`}</section>
     <section class="stack-sm"><h2>${t("All formats")}</h2>
       ${r.formats.length ? `<div class="card table-wrap"><table class="table"><thead><tr>
         <th>${t("Format")}</th><th>${t("Trend")}</th><th class="num">${t("This week")}</th><th class="num">${t("Week before")}</th>

@@ -10,10 +10,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace as Obj
 from unittest import mock
 
-from app import ai, backup, formats, scheduler, scraper, taste, thumbs
+from app import ai, backup, charts, formats, scheduler, scraper, taste, thumbs
 from app.database import SessionLocal
 from app.migrations import migrate
-from app.models import AppSettings, TrendItem, Watch
+from app.models import AppSettings, ChartEntry, TrendItem, Watch
 from app.sources import by_link, instagram_graph
 from tests.test_api import ApiCase
 
@@ -136,6 +136,76 @@ class ApifyBudget(unittest.TestCase):
         self.assertIsNone(scraper.apify_allowance(Obj(apify_month="", apify_used=0, apify_monthly_limit=0), 1))
         self.assertEqual(scraper.plan_apify(["a", "b"], None, 20, 5), (["a", "b"], 20, 0))
         self.assertEqual(scraper.plan_apify(["a", "b"], 4, 20, 1)[0], [])
+
+
+    def test_useless_searches_are_spaced_out(self):
+        yields = {"bad": (100, 1), "good": (100, 20), "young": (20, 0)}
+        tried = {k: sum(scraper.worth_it(yields, k, day) for day in range(28)) for k in (*yields, "never")}
+        self.assertEqual(tried, {"bad": 7, "good": 28, "young": 28, "never": 28})
+        w = Obj(apify_yield="{}")
+        scraper.learn_yield(w, {"s": (20, {"a", "b"})}, {"a", "z"})
+        self.assertEqual(json.loads(w.apify_yield), {"s": [20, 1]})
+
+    def test_a_search_is_paid_once_a_day_for_all_watches(self):
+        migrate()
+        scraper._apify_cache.clear()
+        paid = []
+        found = {"platform": "douyin", "source": "discovery", "url": "https://www.douyin.com/video/1"}
+        task = ("douyin", "Douyin · x", lambda n: paid.append(n) or [dict(found)])
+        with SessionLocal() as db, mock.patch.object(scraper, "_apify_tasks", lambda *_: [task]):
+            s = db.get(AppSettings, 1)
+            s.apify_token, s.apify_monthly_limit = "t", 0
+            for name in ("one", "two"):
+                w = Watch(name=name, platforms="douyin", schedule_enabled=False)
+                db.add(w)
+                db.commit()
+                raw, _, searches = scraper.collect(w, s, db, lambda _: None)
+                self.assertEqual([v["url"] for v in raw], [found["url"]])
+            s.apify_token, s.apify_monthly_limit = "", 900
+            db.commit()
+        self.assertEqual((len(paid), searches), (1, {}))
+
+
+class Charts(unittest.TestCase):
+    def test_a_song_title_is_not_a_format(self):
+        self.assertEqual(formats.classify("Snoop Dogg - STRANGER THAN HEAVEN"), "")
+        self.assertEqual(formats.classify("VOGUE (feat. Tame Impala)"), "")
+        self.assertEqual(formats.classify("Singing my song to strangers"), "street")
+        self.assertEqual(formats.classify("Live On The Street reaction", {"Live On The Street"}), "reaction")
+
+    def test_western_songs(self):
+        for title, artist, western in (("Not Angry", "Chris James", True), ("晴天", "周杰伦", False), ("DEPENDS", "XG", True),
+                                       ("Hello (feat. 王菲)", "X", False), ("Song", "Ado, 藤原聡", True), ("x", "", False)):
+            self.assertEqual(charts.is_western(title, artist), western, title)
+        self.assertEqual(charts.search_words("VOGUE (feat. X) [Live]", "Don Toliver, X"), "VOGUE Don Toliver")
+        self.assertEqual(charts.song_key("Lean (Theme Song)", "OneRepublic, X"), charts.song_key("Lean", "OneRepublic"))
+
+    def test_new_and_rising_songs_come_first(self):
+        migrate()
+        content = {"qq": [("Old", "A"), ("Rise", "B"), ("歌", "周")], "netease": []}
+        readers = {k: (lambda _id, k=k: content[k]) for k in content}
+        with SessionLocal() as db, mock.patch.object(charts, "_READERS", readers), \
+                mock.patch.object(charts, "CHARTS", {"douyin": ("qq", 1, 1.0), "broken": ("none", 1, 1.0)}):
+            db.query(ChartEntry).delete()
+            quiet = lambda _: None  # noqa: E731
+            charts.refresh(db, quiet, datetime(2026, 1, 1))
+            self.assertFalse(any(s["new"] for s in charts.songs(db, datetime(2026, 1, 1))))  # first reading: nothing is "new"
+            charts.refresh(db, quiet, datetime(2026, 1, 1, 5))  # too early: not read again
+            content["qq"] = [("Rise", "B"), ("Fresh", "C"), ("Old", "A")]
+            charts.refresh(db, quiet, datetime(2026, 1, 2))
+            songs = charts.songs(db, datetime(2026, 1, 2))
+            self.assertEqual([(s["title"], s["new"], s["charts"][0]["change"]) for s in songs],
+                             [("Fresh", True, 0), ("Rise", False, 1), ("Old", False, -2)])
+            self.assertIn("Fresh%20C", songs[0]["links"]["bilibili"])
+            db.query(ChartEntry).delete()
+            db.commit()
+
+    def test_creators_linked_from_youtube(self):
+        from app.sources.youtube import YouTubeSource
+        yt = YouTubeSource.__new__(YouTubeSource)
+        yt.links = {}
+        yt._note_links("Follow me: https://www.tiktok.com/@My.Name?lang=en, instagram.com/myname/ https://instagram.com/p/xyz", "Me")
+        self.assertEqual(yt.links, {("tiktok", "my.name"): "Me", ("instagram", "myname"): "Me"})
 
 
 class Files(unittest.TestCase):

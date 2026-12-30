@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from .ai_brief import generate_brief
-from . import ai, thumbs
+from . import ai, charts, thumbs
 from .backup import back_up
 from .database import SessionLocal
 from .formats import classify_new
@@ -15,7 +15,7 @@ from .growth import record
 from .models import AppSettings, Brief, RunLog, TrendItem, VideoSnapshot, Watch
 from .redact import redact
 from .scoring import compute_score, trending_sounds
-from .scraper import collect, collect_light, filter_and_score, pick_digest
+from .scraper import collect, collect_light, filter_and_score, learn_yield, pick_digest
 from .taste import disliked, rerank
 from .telegram_bot import send_alert, send_digest, send_failure
 
@@ -213,10 +213,12 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
     try:
         settings = db.get(AppSettings, 1)
         log(f"Starting \"{watch.name}\"")
-        raw, asked = collect(watch, settings, db, log)
+        raw, asked, searches = collect(watch, settings, db, log)
         _watch_sources(watch, settings, asked, raw, log)
         scored = filter_and_score(raw, watch, log)
 
+        known = {u for (u,) in db.query(TrendItem.url).filter(TrendItem.watch_id == watch_id)}
+        learn_yield(watch, searches, {d["url"] for d in scored} - known)
         saved = [_upsert(db, watch_id, d) for d in scored]
         db.commit()
         rising = record(db, saved, watch.alert_sensitivity)
@@ -323,7 +325,18 @@ def nightly():
         db.close()
 
 
+def read_charts():
+    db = SessionLocal()
+    try:
+        charts.refresh(db, lambda m: print(f"[charts] {m}", flush=True))
+    finally:
+        db.close()
+
+
 def schedule_all():
+    # Every morning, and right after the start (does nothing when the charts are recent)
+    scheduler.add_job(read_charts, "cron", hour=6, minute=10, id="charts", replace_existing=True, misfire_grace_time=6 * 3600)
+    scheduler.add_job(read_charts, id="charts_start", replace_existing=True)
     scheduler.add_job(nightly, "cron", hour=3, minute=30, id="nightly", replace_existing=True, misfire_grace_time=6 * 3600)
     db = SessionLocal()
     try:

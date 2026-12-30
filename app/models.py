@@ -103,6 +103,9 @@ class Watch(Base):
     own_json = Column(Text, default="{}")
     source_health = Column(Text, default="{}")  # {platform: runs in a row without any result}
     apify_cursor = Column(Integer, default=0)   # where the keyword rotation stopped
+    apify_yield = Column(Text, default="{}")    # {search: [results asked, new useful videos]}
+    follow_charts = Column(Boolean, default=True)  # search the Western songs of the Chinese charts
+    chart_cursor = Column(Integer, default=0)
 
 
 class TrendItem(Base):
@@ -192,6 +195,33 @@ class Idea(Base):
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow)
+
+
+class ChartEntry(Base):
+    """A Western song in a Chinese music chart."""
+    __tablename__ = "chart_entries"
+    __table_args__ = (UniqueConstraint("chart", "key", name="uq_chart_song"),)
+    id = Column(Integer, primary_key=True)
+    chart = Column(String, index=True)
+    key = Column(String)
+    title = Column(String)
+    artist = Column(String)
+    rank = Column(Integer)
+    previous_rank = Column(Integer, nullable=True)
+    first_seen_at = Column(DateTime, default=utcnow)
+    seen_at = Column(DateTime, default=utcnow)
+
+
+class Creator(Base):
+    """An account a YouTube creator links to: a free way to find them on TikTok and Instagram."""
+    __tablename__ = "creators"
+    __table_args__ = (UniqueConstraint("watch_id", "platform", "handle", name="uq_creator"),)
+    id = Column(Integer, primary_key=True)
+    watch_id = Column(Integer, ForeignKey("watches.id"), index=True)
+    platform = Column(String)
+    handle = Column(String)
+    name = Column(String, default="")
+    created_at = Column(DateTime, default=utcnow)
 
 
 class ChannelCache(Base):

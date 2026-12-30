@@ -10,6 +10,7 @@ const PROVIDERS = {
   gemini: { label: "Gemini (Google)", url: "https://generativelanguage.googleapis.com/v1beta/openai" },
   mistral: { label: "Mistral", url: "https://api.mistral.ai/v1" },
   deepseek: { label: "DeepSeek", url: "https://api.deepseek.com/v1" },
+  muse: { label: "Muse (Meta)", url: "https://api.meta.ai/v1", model: "muse-spark-1.3" },
   openrouter: { label: "OpenRouter", url: "https://openrouter.ai/api/v1" },
 };
 const providerOf = s => s.ai_provider === "anthropic" ? "anthropic"
@@ -148,8 +149,8 @@ export async function renderSettings(view) {
     const p = prov.value, claude = p === "anthropic", key = claude ? s.anthropic_api_key : s.ai_api_key;
     $$("[data-compat]", $("#ai-card")).forEach(el => (el.hidden = claude));
     $("#ai-key").placeholder = p === providerOf(s) && key.set ? t("Paste a new value to replace it") : PROVIDERS[p]?.local ? t("Not needed") : "";
-    $("#ai-model").placeholder = claude ? "claude-opus-5-5" : p === "ollama" ? "llama3.1:8b" : "";
-    $("#ai-hint").textContent = p === "ollama" ? t("If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.") : "";
+    $("#ai-model").placeholder = claude ? "claude-opus-5-5" : p === "ollama" ? "llama3.1:8b" : PROVIDERS[p]?.model || "";
+    $("#ai-hint").textContent = p === "muse" ? t("A Meta Model API key is needed. A Muse Code subscription key does not work here.") : p === "ollama" ? t("If Ollama runs on another machine, use its address. It must accept connections from the network (OLLAMA_HOST=0.0.0.0). Small models write weaker ideas.") : "";
   };
   prov.value = providerOf(s);
   showProvider();
