@@ -42,7 +42,7 @@ Each watch collects three kinds of videos:
 
 - **Followed artist**: posted by the artists of the watch.
 - **Song usage**: other creators using a followed artist's song (field "Song keyword (China)",
-  e.g. `Chris James Not Angry`). This is how a track takes off on Douyin.
+  the artist name followed by the song title). This is how a track takes off on Douyin.
 - **Discovery**: new creators found through keywords and hashtags.
 
 **Score** = views per day × (views / the creator's usual views, or views / followers) × engagement.
