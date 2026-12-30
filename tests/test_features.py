@@ -10,10 +10,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace as Obj
 from unittest import mock
 
-from app import ai, ai_brief, analysis, assistant, backup, charts, events, formats, links, results, scheduler, scraper, taste, telegram_inbox, thumbs, timing, usage, weekly
+from app import ai, ai_brief, analysis, assistant, backup, charts, events, formats, links, results, scheduler, scraper, taste, telegram_bot, telegram_inbox, thumbs, timing, usage, weekly
 from app.database import SessionLocal
 from app.migrations import migrate
-from app.models import AIUsage, AppSettings, ChartEntry, FollowerCount, Idea, TrendItem, Watch
+from app.models import AIUsage, AppSettings, ChartEntry, FollowerCount, Idea, TrendItem, VideoFeedback, Watch
 from app.sources import by_link, instagram_graph
 import requests
 
@@ -538,6 +538,7 @@ class Questions(WithFakeAI, unittest.TestCase):
 
     def tearDown(self):
         with SessionLocal() as db:
+            db.query(VideoFeedback).filter(VideoFeedback.telegram_user != "").delete()
             for model in (TrendItem, Idea):
                 db.query(model).filter(model.watch_id.in_(self.ids)).delete()
             db.query(Watch).filter(Watch.id.in_(self.ids)).delete()
@@ -606,6 +607,72 @@ class Questions(WithFakeAI, unittest.TestCase):
         with mock.patch.object(ai.chatgpt, "connected", return_value=True):
             self.ask("Four?")
         self.assertIn("only serves its owner", self.sent[-1])
+
+    def press(self, data, user=7, chat=-100, kind="supergroup", keyboard=None):
+        """Presses a button under a message; returns the short message shown."""
+        shown = []
+
+        def call(method, **p):
+            if method == "getChatMember":
+                return {"status": "member" if (p["chat_id"], p["user_id"]) == ("-100", 7) else "left"}
+            if method == "getChat":
+                return {"type": "supergroup"}
+            if method == "answerCallbackQuery":
+                shown.append(p["text"])
+            if method == "editMessageReplyMarkup":
+                self.keyboard = p["reply_markup"]
+        with SessionLocal() as db:
+            telegram_inbox.handle_button(db, call, {"id": "1", "data": data, "from": {"id": user}, "message": {
+                "message_id": 3, "chat": {"id": chat, "type": kind}, "reply_markup": keyboard or {}}})
+        return shown[0]
+
+    def test_buttons(self):
+        with SessionLocal() as db:
+            video, other = (db.query(TrendItem.id).filter(TrendItem.watch_id == w, TrendItem.platform == "tiktok").scalar() for w in self.ids)
+        votes = lambda: self.count(VideoFeedback, video)
+        self.assertIn("Added", self.press(f"b:{video}"))
+        self.assertIn("Already", self.press(f"b:{video}", chat=7, kind="private"))
+        self.assertEqual(self.count(Idea, video), 1)
+        self.assertIn("higher", self.press(f"u:{video}"))
+        self.assertIn("lower", self.press(f"d:{video}"))  # changed their mind
+        self.assertEqual(votes(), 1)
+        self.assertIn("higher", self.press(f"u:{video}", user=9))  # someone else of the group
+        self.assertEqual(votes(), 2)
+        self.assertIn("removed", self.press(f"d:{video}"))
+        self.assertEqual(votes(), 1)
+        for refused in (dict(user=8, chat=8, kind="private"), dict(user=8, chat=-100, kind="channel"), dict(user=8, chat=-200)):
+            self.assertIn("Only the members", self.press(f"d:{video}", **refused))
+        self.assertIn("Only the members", self.press(f"b:{other}"))  # a video of another team
+        self.assertIn("no longer", self.press("b:999999"))
+        self.assertIn("no longer", self.press("x:1"))
+        self.assertEqual(votes(), 1)
+
+    def count(self, model, video):
+        with SessionLocal() as db:
+            return db.query(model).filter(model.video_id == video).count()
+
+    def test_choose_a_video(self):
+        with SessionLocal() as db:
+            ids = [i for (i,) in db.query(TrendItem.id).filter(TrendItem.watch_id == self.ids[0])]
+        keyboard = telegram_bot.buttons([(3, ids[0]), (12, ids[1])])
+        self.press(f"s:{ids[1]}", keyboard=keyboard)
+        numbers, actions = self.keyboard["inline_keyboard"]
+        self.assertEqual([b["text"] for b in numbers], ["3", "▸ 12"])
+        self.assertEqual([b["callback_data"] for b in actions], [f"b:{ids[1]}", f"u:{ids[1]}", f"d:{ids[1]}"])
+        self.press(f"s:{ids[1]}", keyboard=self.keyboard)  # pressed again: closed
+        self.assertEqual(self.keyboard, keyboard)
+
+    def test_recap_buttons(self):
+        sent = []
+        with SessionLocal() as db, mock.patch.object(telegram_bot, "send_message", lambda *a, **k: sent.append((a[2], k))):
+            items = db.query(TrendItem).filter(TrendItem.watch_id.in_(self.ids)).all()
+            telegram_bot.send_digest("t", "1", "w", items, [], "Ideas", "en", True)
+            telegram_bot.send_digest("t", "1", "w", items, [], None)
+            telegram_bot.send_alert("t", "1", "w", items[:1], "en", True)
+        self.assertEqual(len(sent[0][1]["keyboard"]["inline_keyboard"][0]), 3)
+        self.assertIn("Tap the number", sent[0][0])
+        self.assertEqual([k for _, k in sent[1:3]], [{}, {}])  # the ideas, and an app that does not read the bot
+        self.assertEqual(sent[3][1]["keyboard"]["inline_keyboard"][0][0]["callback_data"], f"b:{items[0].id}")
 
     def test_about_a_video(self):
         with SessionLocal() as db:

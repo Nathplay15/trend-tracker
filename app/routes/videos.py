@@ -7,14 +7,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from .. import ai, analysis, links, thumbs
+from .. import ai, analysis, links, taste, thumbs
 from ..auth import get_current_user, require_role
 from ..database import get_db
 from ..formats import FORMATS
 from ..growth import RISING_WINDOW
 from ..models import AppSettings, Brief, Favorite, TrendItem, User, VideoAnalysis, VideoFeedback, VideoSnapshot, Watch
 from ..redact import redact
-from ..taste import rerank
 
 router = APIRouter(prefix="/api")
 
@@ -168,15 +167,7 @@ def vote(video_id: int, body: VoteIn, user: User = Depends(get_current_user), db
     video = db.get(TrendItem, video_id)
     if not video:
         raise HTTPException(404, "Video not found")
-    row = db.query(VideoFeedback).filter(VideoFeedback.user_id == user.id, VideoFeedback.video_id == video_id).first()
-    if row and not body.value:
-        db.delete(row)
-    elif row:
-        row.value = body.value
-    elif body.value:
-        db.add(VideoFeedback(user_id=user.id, video_id=video_id, value=body.value))
-    db.commit()
-    rerank(db, video.watch_id)
+    taste.vote(db, video, body.value, user.id)
     return {"vote": body.value}
 
 

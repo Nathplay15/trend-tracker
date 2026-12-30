@@ -99,7 +99,7 @@ def _send_alerts(db, watch: Watch, settings: AppSettings, rising: list[TrendItem
     if not (new and watch.alerts_enabled and settings.telegram_bot_token and watch.telegram_chat_id):
         return
     try:
-        send_alert(settings.telegram_bot_token, watch.telegram_chat_id, watch.name, new, watch.language or "en")
+        send_alert(settings.telegram_bot_token, watch.telegram_chat_id, watch.name, new, watch.language or "en", bool(settings.telegram_inbox))
         for it in new:
             it.alerted_at = datetime.utcnow()
         log(f"Alert sent on Telegram: {len(new)} videos taking off")
@@ -258,7 +258,7 @@ def _run(watch_id: int, send_telegram: bool, triggered_by: str) -> dict:
         if send_telegram and settings.telegram_bot_token and watch.telegram_chat_id and digest:
             try:
                 send_digest(settings.telegram_bot_token, watch.telegram_chat_id, watch.name, digest, sounds,
-                            brief_text, watch.language or "en")
+                            brief_text, watch.language or "en", bool(settings.telegram_inbox))
                 now = datetime.utcnow()
                 for it in digest:
                     it.sent_at = now

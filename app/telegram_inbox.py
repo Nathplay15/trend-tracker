@@ -1,4 +1,5 @@
-"""Messages sent to the Telegram bot: a video link joins the watch, a question gets an answer from the AI.
+"""Messages sent to the Telegram bot: a video link joins the watch, a question gets an answer from the AI,
+and the buttons under the videos put them on the board or rate them.
 
 Who can use it: the groups of the watches, and in private the members of those groups
 (for a channel, only its admins: anyone can subscribe to one).
@@ -9,12 +10,12 @@ from html import escape
 
 import requests
 
-from . import ai, analysis, assistant, links
+from . import ai, analysis, assistant, board, links, taste
 from .database import SessionLocal
 from .i18n import tr
-from .models import AppSettings, TrendItem, VideoAnalysis, Watch
+from .models import AppSettings, TrendItem, VideoAnalysis, VideoFeedback, Watch
 from .redact import redact
-from .telegram_bot import BADGES, _fmt_num
+from .telegram_bot import BADGES, _fmt_num, buttons
 
 API = "https://api.telegram.org"
 MAX_LINKS = 10
@@ -62,9 +63,9 @@ def handle(db, call, message: dict) -> None:
     private = chat["type"] == "private"
     sender = message.get("from") or {}
 
-    def reply(content: str):
+    def reply(content: str, **extra):
         call("sendMessage", chat_id=chat["id"], text=content, parse_mode="HTML", disable_web_page_preview=True,
-             reply_parameters={"message_id": message["message_id"], "allow_sending_without_reply": True})
+             reply_parameters={"message_id": message["message_id"], "allow_sending_without_reply": True}, **extra)
 
     lang = (sender.get("language_code") or "en")[:2]
     command = re.split(r"[@\s]", text, maxsplit=1)[0]
@@ -103,7 +104,8 @@ def handle(db, call, message: dict) -> None:
             db.rollback()
             print(f"[telegram] link not added: {redact(e)[:200]}", flush=True)
             lines.append(f"⚠️ {tr(lang, 'This video could not be read. Check the link.')}")
-    reply(f"<b>{escape(watch.name)}</b>\n" + "\n".join(lines))
+    reply(f"<b>{escape(watch.name)}</b>\n" + "\n".join(lines),
+          **({"reply_markup": buttons([(1, video.id)], lang)} if video and len(urls) == 1 else {}))
     # "Why does it work? <link>"
     asked = links.without(question)
     if video and len(urls) == 1 and re.search(r"[?？]\s*$", asked) and s.questions_per_day and ai.ready(s):
@@ -131,9 +133,9 @@ def _answer(db, call, s: AppSettings, message: dict, question: str, quoted: str,
             watch: Watch | None = None, video: TrendItem | None = None) -> None:
     chat, user = message["chat"], (message.get("from") or {}).get("id") or 0
 
-    def reply(content: str, first: bool = True):
+    def reply(content: str, first: bool = True, **extra):
         call("sendMessage", chat_id=chat["id"], text=content, parse_mode="HTML", disable_web_page_preview=True,
-             **({"reply_parameters": {"message_id": message["message_id"], "allow_sending_without_reply": True}} if first else {}))
+             **({"reply_parameters": {"message_id": message["message_id"], "allow_sending_without_reply": True}} if first else {}), **extra)
 
     watches = [watch] if watch else allowed_watches(db, call, chat, user)
     if not watches:
@@ -170,7 +172,55 @@ def _answer(db, call, s: AppSettings, message: dict, question: str, quoted: str,
     if len(watches) > 1:
         parts[0] = f"<b>{escape(watch.name)}</b>\n{parts[0]}"
     for i, part in enumerate(parts):
-        reply(part, first=i == 0)
+        videos = [(n, v.id) for n, v in sorted(cited.items())[:12]] if i == len(parts) - 1 else []
+        reply(part, first=i == 0, **({"reply_markup": buttons(videos, watch.language or "en")} if videos else {}))
+
+
+def handle_button(db, call, query: dict) -> None:
+    """A button under a video: s = choose this video, b = board, u = 👍, d = 👎."""
+    message, user = query.get("message") or {}, query["from"]["id"]
+    chat = message.get("chat") or {}
+    asked = re.fullmatch(r"([sbud]):(\d{1,12})", query.get("data") or "")
+    video = db.get(TrendItem, int(asked[2])) if asked else None
+    watch = db.get(Watch, video.watch_id) if video else None
+    lang = (query["from"].get("language_code") or (watch.language if watch else "") or "en")[:2]
+
+    def pressed() -> str:
+        if not watch:
+            return tr(lang, "This video is no longer in Trend Tracker")
+        own_chat = (watch.telegram_chat_id or "").strip()
+        inside = str(chat.get("id")) == own_chat and chat.get("type") != "channel"
+        if not own_chat or not (inside or _belongs(call, own_chat, user)):
+            return tr(lang, "Only the members of the watch's Telegram group can do this")
+        if asked[1] == "s":
+            shown = [b for row in (message.get("reply_markup") or {}).get("inline_keyboard", []) for b in row
+                     if re.fullmatch(r"s:\d+", b.get("callback_data") or "")]
+            opened = any(b["callback_data"] == asked[0] and not b["text"].isdigit() for b in shown)
+            videos = [(int(re.sub(r"\D", "", b["text"]) or 0), int(b["callback_data"][2:])) for b in shown]
+            if videos:
+                call("editMessageReplyMarkup", chat_id=chat["id"], message_id=message["message_id"],
+                     reply_markup=buttons(videos, watch.language or "en", 0 if opened else video.id))
+            return ""
+        if asked[1] == "b":
+            _, new = board.add_video(db, video)
+            return "📌 " + (tr(lang, "Added to the production board") if new else tr(lang, "Already on the production board"))
+        value, who = 1 if asked[1] == "u" else -1, str(user)
+        before = db.query(VideoFeedback.value).filter(VideoFeedback.telegram_user == who, VideoFeedback.video_id == video.id).scalar()
+        taste.vote(db, video, 0 if before == value else value, telegram_user=who)
+        if before == value:
+            return tr(lang, "Vote removed")
+        return ("👍 " + tr(lang, "Noted: similar videos will rank higher")) if value > 0 else ("👎 " + tr(lang, "Noted: similar videos will rank lower"))
+
+    try:
+        text = pressed()
+    except Exception as e:
+        db.rollback()
+        print(f"[telegram] button: {redact(e)[:200]}", flush=True)
+        text = tr(lang, "This did not work. Try again.")
+    try:
+        call("answerCallbackQuery", callback_query_id=query["id"], text=text[:190])
+    except TelegramError as e:  # pressed too long ago: the action is done anyway
+        print(f"[telegram] {redact(e)[:200]}", flush=True)
 
 
 def _parts(text: str) -> list[str]:
@@ -201,11 +251,14 @@ def _listen():
                 _stop.wait(20)
                 continue
             call = caller(token)
-            for update in call("getUpdates", wait=25, timeout=25, offset=offset, allowed_updates=["message"]):
+            for update in call("getUpdates", wait=25, timeout=25, offset=offset, allowed_updates=["message", "callback_query"]):
                 offset = update["update_id"] + 1  # never read twice, even if it fails
                 if "message" in update:
                     with SessionLocal() as db:
                         handle(db, call, update["message"])
+                elif "callback_query" in update:
+                    with SessionLocal() as db:
+                        handle_button(db, call, update["callback_query"])
         except TelegramError as e:
             # 409: another program already reads this bot; 401: wrong token
             print(f"[telegram] {redact(e)}", flush=True)

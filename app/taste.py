@@ -23,6 +23,20 @@ def features(it) -> list[tuple[str, str]]:
     return [(k, v) for k, v in out if v and v != "other"]
 
 
+def vote(db, video: TrendItem, value: int, user_id: int | None = None, telegram_user: str = "") -> None:
+    """👍 (1), 👎 (-1) or no opinion (0), once per person."""
+    row = db.query(VideoFeedback).filter(VideoFeedback.user_id == user_id, VideoFeedback.telegram_user == telegram_user,
+                                         VideoFeedback.video_id == video.id).first()
+    if row and not value:
+        db.delete(row)
+    elif row:
+        row.value = value
+    elif value:
+        db.add(VideoFeedback(user_id=user_id, telegram_user=telegram_user, video_id=video.id, value=value))
+    db.commit()
+    rerank(db, video.watch_id)
+
+
 def learn(votes: list[tuple]) -> dict[tuple[str, str], float]:
     """votes = [(video, +1 or -1)] -> opinion between -1 and 1 for each feature."""
     counts: dict[tuple[str, str], list[int]] = {}

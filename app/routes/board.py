@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import ai, events, thumbs
+from .. import ai, board as production, events
 from ..ai_brief import shooting_plan
 from ..auth import get_current_user, require_role
 from ..database import get_db
@@ -75,18 +75,16 @@ def create_idea(body: IdeaIn, user: User = Depends(require_role("editor")), db: 
     watch = db.get(Watch, video.watch_id if video else body.watch_id or 0)
     if not watch:
         raise HTTPException(404, "Watch not found")
-    if video and (existing := db.query(Idea).filter(Idea.video_id == video.id).first()):
-        return _dicts(db, [existing])[0]
-    title = (body.title or "").strip() or (f"{video.artist}: {video.title}"[:200] if video else "")
-    if not title:
+    given = (body.title or "").strip()
+    fields = dict(notes=body.notes or "", status=body.status or "idea", created_by=user.id,
+                  shoot_on=str(body.shoot_on or ""), publish_on=str(body.publish_on or ""), **({"title": given} if given else {}))
+    if video:
+        return _dicts(db, [production.add_video(db, video, **fields)[0]])[0]
+    if not given:
         raise HTTPException(400, "Give the idea a title")
-    idea = Idea(watch_id=watch.id, video_id=video.id if video else None, title=title, notes=body.notes or "",
-                status=body.status or "idea", created_by=user.id,
-                shoot_on=str(body.shoot_on or ""), publish_on=str(body.publish_on or ""))
+    idea = Idea(watch_id=watch.id, **fields)
     db.add(idea)
     db.commit()
-    if video:
-        thumbs.keep(db, [video])
     return _dicts(db, [idea])[0]
 
 

@@ -6,6 +6,7 @@ needs something from you.
 ## 1.2.0 - 2026-12-30
 
 ### New
+- Buttons under the videos sent on Telegram: put a video on the production board, or rate it, without opening the app.
 - The AI learns from the artist's own results: what worked, what did not, and which formats. Published ideas that did
   well (or badly) also adjust the ranking of the trends.
 - My artist: the formats that work for your artist, and a comparison with the followed artists (usual views, videos per

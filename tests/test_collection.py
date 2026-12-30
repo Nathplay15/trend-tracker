@@ -90,7 +90,7 @@ class Alerts(unittest.TestCase):
         usual = [video(n, source="watch", artist="A", views=5_000) for n in range(2, 6)]
         sent = []
         with mock.patch.object(scheduler, "collect_light", lambda *_: ([dict(hot), *map(dict, usual)], {})), \
-                mock.patch.object(telegram_bot, "send_message", lambda _t, _c, text: sent.append(text)):
+                mock.patch.object(telegram_bot, "send_message", lambda _t, _c, text, **_: sent.append(text)):
             self.assertEqual(scheduler.check_watch(watch_id), {"status": "ok", "checked": 5, "rising": 1})
             scheduler.check_watch(watch_id)
         self.assertEqual(len(sent), 1)

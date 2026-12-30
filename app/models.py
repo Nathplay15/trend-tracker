@@ -183,6 +183,7 @@ class VideoFeedback(Base):
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     video_id = Column(Integer, ForeignKey("trend_items.id"), index=True)
     value = Column(Integer)  # 1 or -1
+    telegram_user = Column(String, default="")  # voted from Telegram: no user_id
 
 
 class VideoAnalysis(Base):
