@@ -1,15 +1,15 @@
 fastapi==0.170.8
 uvicorn[standard]==0.58.0
-sqlalchemy>=2.0.35,<2.1
+sqlalchemy>=2.1.10,<2.2
 PyJWT[crypto]==2.15.1
 passlib==1.10.0
 apscheduler==3.11.4
 requests==2.34.2
 google-api-python-client==2.204.1
-tzdata>=2024.1
+tzdata>=2026.6
 # Pictures of the first seconds of a video (contains ffmpeg)
-imageio-ffmpeg>=0.6,<1
+imageio-ffmpeg>=0.8.2,<1
 # Not pinned on purpose: platforms change often and only recent versions keep working
 yt-dlp>=2026.12.12
 anthropic>=2.25.0,<3
-psycopg[binary]>=3.2,<4
+psycopg[binary]>=3.3.11,<4
